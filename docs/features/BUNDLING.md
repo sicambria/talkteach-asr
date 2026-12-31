@@ -45,4 +45,3 @@ python scripts/build_sidecar.py     # builds the core sidecar for the host tripl
 # then run it standalone:
 ./src-tauri/binaries/talkteach-backend-<triple>   # serves http://127.0.0.1:8756
 ```
-</content>

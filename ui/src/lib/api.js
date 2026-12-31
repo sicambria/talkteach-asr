@@ -1,348 +1,204 @@
-// Thin, typed client for the TalkTeach FastAPI backend.
-// Every function returns parsed JSON and throws an Error with a friendly,
-// jargon-free message when something goes wrong.
-//
-// The Python server is being built in parallel; these match the agreed
-// contract and will "just work" once it is running on :8756.
+// Client for the local TalkTeach server. Every call returns parsed JSON, or throws an
+// Error whose message is plain language and safe to show.
 import { API_BASE } from './constants.js';
+import { online } from './store.js';
+
+/** The local server didn't answer at all (it may still be starting). */
+export class OfflineError extends Error {}
+
+const url = (path) => `${API_BASE}${path}`;
+const id = encodeURIComponent;
+const POST = { method: 'POST' };
+const json = (body) => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
 
 /**
- * Turn a fetch Response into JSON, or throw a friendly Error.
- * @param {Response} res
- * @param {string} friendly - what to say if it failed
+ * @param {string} path
+ * @param {string} friendly - what to say if it failed, without a final full stop
+ * @param {RequestInit} [init]
  */
-async function unwrap(res, friendly) {
+async function request(path, friendly, init) {
+  let res;
+  try {
+    res = await fetch(url(path), init);
+  } catch {
+    online.set(false); // the app shows one shared banner and keeps looking
+    throw new OfflineError("I can't reach the helper program. I'll keep trying.");
+  }
+  online.set(true);
   if (!res.ok) {
-    // Try to pull a helpful detail out of the body, but never show raw jargon.
-    let detail = '';
-    try {
-      const body = await res.json();
-      detail = body && (body.detail || body.message) ? `: ${body.detail || body.message}` : '';
-    } catch {
-      /* ignore non-JSON error bodies */
-    }
+    const body = await res.json().catch(() => null);
+    // `detail` is prose only for our own errors; validation errors send a list.
+    const detail = typeof body?.detail === 'string' ? `: ${body.detail}` : '.';
     throw new Error(`${friendly}${detail}`);
   }
-  // Some endpoints (rare) may return empty bodies; guard against that.
-  const text = await res.text();
-  return text ? JSON.parse(text) : {};
+  return res.json();
 }
 
-function url(path) {
-  return `${API_BASE}${path}`;
-}
-
-// --- Health -----------------------------------------------------------------
-
-/** GET /api/health -> { ... } */
-export async function health() {
-  const res = await fetch(url('/api/health'));
-  return unwrap(res, "I can't reach the helper program. Is it turned on?");
-}
-
-// --- Project ----------------------------------------------------------------
-
-/**
- * POST /api/project
- * @param {string} name
- * @param {string|null} languageCode - null means "let it figure out"
- * @returns {Promise<{project_id: string}>}
- */
-export async function createProject(name, languageCode = null) {
-  const res = await fetch(url('/api/project'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, language_code: languageCode }),
-  });
-  return unwrap(res, "I couldn't start your project");
-}
-
-/**
- * GET /api/languages — every speech language the model can learn.
- * @returns {Promise<{languages: Array<{code:string, name:string}>, auto_detect: boolean}>}
- */
-export async function getLanguages() {
-  const res = await fetch(url('/api/languages'));
-  return unwrap(res, "I couldn't load the list of languages");
-}
-
-// --- Preflight / "Is everything ready?" -------------------------------------
-
-/**
- * GET /api/preflight
- * @returns {Promise<{results: Array<{name,status,detail,remedy}>, ok: boolean, can_train: boolean, summary: string}>}
- */
-export async function preflight() {
-  const res = await fetch(url('/api/preflight'));
-  return unwrap(res, "I couldn't check if everything is ready");
-}
-
-// --- Clip quality -----------------------------------------------------------
-
-/**
- * POST /api/clips/analyze (multipart audio OR { path }).
- * Pass a Blob/File to upload it, or a string path that the backend can read.
- * @param {Blob|File|string} audioOrPath
- * @returns {Promise<{ok: boolean, issues: string[], duration_s: number}>}
- */
-export async function analyzeClip(audioOrPath) {
-  let res;
-  if (typeof audioOrPath === 'string') {
-    res = await fetch(url('/api/clips/analyze'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: audioOrPath }),
-    });
-  } else {
-    const form = new FormData();
-    form.append('audio', audioOrPath, audioOrPath.name || 'clip.webm');
-    res = await fetch(url('/api/clips/analyze'), { method: 'POST', body: form });
-  }
-  return unwrap(res, "I couldn't listen to that recording");
-}
-
-// --- Clip list & corrections -------------------------------------------------
-
-/**
- * GET /api/clips — every recorded clip with its current transcript.
- * @returns {Promise<{clips: Array<{id:number, duration_s:number, is_good:boolean, issues:string[], transcript:string}>}>}
- */
-export async function listClips() {
-  const res = await fetch(url('/api/clips'));
-  return unwrap(res, "I couldn't find your recordings");
-}
-
-/**
- * POST /api/clips/{clip_id}/transcript — save a corrected transcript for one clip.
- * @param {number|string} clipId
- * @param {string} text
- * @returns {Promise<{ok: boolean, clip_id: number, transcript: string}>}
- */
-export async function saveCorrection(clipId, text) {
-  const res = await fetch(url(`/api/clips/${encodeURIComponent(clipId)}/transcript`), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  return unwrap(res, "I couldn't save your fix");
-}
-
-// --- Karaoke prompts ---------------------------------------------------------
-
-/**
- * GET /api/prompts — sentences to read aloud. The prompt is also the transcript.
- * @param {string|null} lang - language code, or null to use the project's language
- * @param {number} [n=8] - how many sentences to fetch
- * @returns {Promise<{language: string, prompts: string[], languages: string[]}>}
- */
-export async function getPrompts(lang = null, n = 8) {
-  const params = new URLSearchParams();
-  if (lang) params.set('lang', lang);
-  if (n) params.set('n', String(n));
-  const qs = params.toString();
-  const res = await fetch(url(`/api/prompts${qs ? `?${qs}` : ''}`));
-  return unwrap(res, "I couldn't find any sentences to read");
-}
-
-// --- The advanced plan -------------------------------------------------------
-
-/**
- * GET /api/plan — the director's plan + plain-language rationale, plus the
- * hardware it detected. Used by Advanced mode.
- * @returns {Promise<{plan: {engine:string, base_checkpoint:string, precision:string, epochs:number, rationale:string[]}, hardware: {compute:string, gpu_name:string, vram_gib:number, ram_gib:number}}>}
- */
-export async function getPlan() {
-  const res = await fetch(url('/api/plan'));
-  return unwrap(res, "I couldn't work out the teaching plan");
-}
-
-// --- Practice set (self-test) ------------------------------------------------
-
-/**
- * POST /api/selftest — seed a tiny toy dataset so "Teach!" works without recording.
- * @returns {Promise<{seeded: number, message: string}>}
- */
-export async function selfTest() {
-  const res = await fetch(url('/api/selftest'), { method: 'POST' });
-  return unwrap(res, "I couldn't make a practice set");
-}
-
-// --- Sufficiency / "minutes of good audio" ----------------------------------
-
-/**
- * GET /api/sufficiency
- * @returns {Promise<{status:"ready"|"blocked", good_minutes:number, target_minutes:number, fraction:number, messages:string[]}>}
- */
-export async function sufficiency() {
-  const res = await fetch(url('/api/sufficiency'));
-  return unwrap(res, "I couldn't check how much we've recorded");
-}
-
-// --- Draft transcript -------------------------------------------------------
-
-/**
- * POST /api/transcribe/draft
- * @param {string} clipId
- * @returns {Promise<{text: string}>}
- */
-export async function transcribeDraft(clipId) {
-  const res = await fetch(url('/api/transcribe/draft'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clip_id: clipId }),
-  });
-  return unwrap(res, "I couldn't write down the words for that clip");
-}
-
-// --- Training ---------------------------------------------------------------
-
-/**
- * POST /api/train -> { run_id }
- * @returns {Promise<{run_id: string}>}
- */
-export async function startTraining() {
-  const res = await fetch(url('/api/train'), { method: 'POST' });
-  return unwrap(res, "I couldn't start teaching the computer");
-}
-
-/**
- * GET /api/train/{run_id}
- * @param {string} runId
- * @returns {Promise<{epoch:number,total_epochs:number,fraction:number,smartness:number,message:string,done:boolean,failed:boolean}>}
- */
-export async function trainProgress(runId) {
-  const res = await fetch(url(`/api/train/${encodeURIComponent(runId)}`));
-  return unwrap(res, 'I lost track of how the teaching is going');
-}
-
-// --- The "Try it" mic -------------------------------------------------------
-
-/**
- * POST /api/transcribe (multipart audio) -> { text, segments, srt, vtt }
- * Optional Advanced-mode decode controls (#50) tune the decode; omit for defaults.
- * @param {Blob|File} audio
- * @param {{beam_size?: number, hotwords?: string, temperature?: number}|null} [options]
- * @returns {Promise<{text:string, available:boolean, segments:object[], srt:string, vtt:string}>}
- */
-export async function transcribe(audio, options = null) {
+/** The server recognises audio by its file extension, so name blobs by their real type. */
+function audioForm(audio) {
+  const ext = ['wav', 'mp4', 'ogg'].find((e) => audio.type.includes(e)) ?? 'webm';
   const form = new FormData();
-  form.append('audio', audio, audio.name || 'try.webm');
-  if (options) {
-    if (options.beam_size != null) form.append('beam_size', String(options.beam_size));
-    if (options.hotwords) form.append('hotwords', options.hotwords);
-    if (options.temperature != null) form.append('temperature', String(options.temperature));
-  }
-  const res = await fetch(url('/api/transcribe'), { method: 'POST', body: form });
-  return unwrap(res, "I couldn't understand that recording");
+  form.append('audio', audio, audio.name || `recording.${ext}`);
+  return form;
 }
 
-/**
- * GET /api/export/formats — the export targets, each flagged real vs scaffold (#57).
- * @returns {Promise<{formats: Array<{fmt:string,label:string,real:boolean,scaffold:boolean}>, default:string}>}
- */
-export async function exportFormats() {
-  const res = await fetch(url('/api/export/formats'));
-  return unwrap(res, "I couldn't load the export options");
-}
+export const health = () => request('/api/health', "I can't reach the helper program");
 
-/**
- * GET /api/metrics/{run_id} — local loss/WER curve for Advanced mode (#53).
- * @param {number|string} runId
- * @returns {Promise<{curve: Array<{epoch?:number,loss?:number,wer?:number}>, has_curve:boolean, best_val_wer:number|null, status:string}>}
- */
-export async function metrics(runId) {
-  const res = await fetch(url(`/api/metrics/${encodeURIComponent(runId)}`));
-  return unwrap(res, "I couldn't load the training metrics");
-}
+// --- Project ------------------------------------------------------------------
 
-/**
- * GET /api/eval/{run_id} — "where it still struggles" report (#52): held-out
- * best_val_wer headline + hardest clips + top word confusions (active-learning).
- * @param {number|string} runId
- * @returns {Promise<{available:boolean, best_val_wer:number|null, n_clips:number, hardest:object[], report:object|null, cosmetic:object|null, message?:string}>}
- */
-export async function evalReport(runId) {
-  const res = await fetch(url(`/api/eval/${encodeURIComponent(runId)}`));
-  return unwrap(res, "I couldn't check where it still struggles");
-}
+/** What is already saved: { project_id, name, language_code, clip_count, run_count }. */
+export const currentProject = () =>
+  request('/api/project', "I couldn't look for your earlier project");
 
-/**
- * POST /api/import — import an existing folder of audio + transcripts (#47).
- * Pass a FileList/array from an <input webkitdirectory>; each file's
- * webkitRelativePath is preserved so the server can rebuild the folder.
- * @param {FileList|File[]} fileList
- * @returns {Promise<{imported:number, skipped:number, issues:string[]}>}
- */
-export async function importData(fileList) {
+/** @param {string|null} languageCode - null means "let it figure out" */
+export const createProject = (name, languageCode = null) =>
+  request(
+    '/api/project',
+    "I couldn't start your project",
+    json({ name, language_code: languageCode })
+  );
+
+/** Every speech language the model can learn: { languages: [{code, name}] }. */
+export const getLanguages = () =>
+  request('/api/languages', "I couldn't load the list of languages");
+
+/** { results: [{name, status, detail, remedy}], ok, can_train, summary } */
+export const preflight = () => request('/api/preflight', "I couldn't check if everything is ready");
+
+/** Import a picked folder; relative paths are kept so the server can rebuild it. */
+export function importData(files) {
   const form = new FormData();
-  for (const f of fileList) {
-    form.append('files', f, f.webkitRelativePath || f.name);
+  for (const f of files) form.append('files', f, f.webkitRelativePath || f.name);
+  return request('/api/import', "I couldn't import that folder", { method: 'POST', body: form });
+}
+
+// --- Recordings ---------------------------------------------------------------
+
+/** Store one recording and check it: { clip_id, ok, checked, issues, duration_s }. */
+export const analyzeClip = (audio) =>
+  request('/api/clips/analyze', "I couldn't listen to that recording", {
+    method: 'POST',
+    body: audioForm(audio),
+  });
+
+/** { clips: [{id, duration_s, is_good, issues, transcript, practice}] } */
+export const listClips = () => request('/api/clips', "I couldn't find your recordings");
+
+export const deleteClip = (clipId) =>
+  request(`/api/clips/${id(clipId)}`, "I couldn't remove that recording", { method: 'DELETE' });
+
+/** Where an <audio> element can play a recording from. */
+export const clipAudioUrl = (clipId) => url(`/api/clips/${id(clipId)}/audio`);
+
+export const saveCorrection = (clipId, text) =>
+  request(`/api/clips/${id(clipId)}/transcript`, "I couldn't save your fix", json({ text }));
+
+/** Suggest words for a clip: { text, available, saved, message? }. Never overwrites. */
+export const transcribeDraft = (clipId) =>
+  request(
+    '/api/transcribe/draft',
+    "I couldn't write down the words for that clip",
+    json({ clip_id: clipId })
+  );
+
+/** Sentences to read aloud: { prompts: string[] }. */
+export function getPrompts(lang = null, n = 8) {
+  const query = new URLSearchParams({ n: String(n) });
+  if (lang) query.set('lang', lang);
+  return request(`/api/prompts?${query}`, "I couldn't find any sentences to read");
+}
+
+export const selfTest = () => request('/api/selftest', "I couldn't make a practice set", POST);
+
+/** { status, good_minutes, target_minutes, fraction, messages, practice_clips, needs_words } */
+export const sufficiency = () =>
+  request('/api/sufficiency', "I couldn't check how much we've recorded");
+
+// --- Teaching -----------------------------------------------------------------
+
+/** The plan "Teach" would use, and why: { plan, hardware }. */
+export const getPlan = () => request('/api/plan', "I couldn't work out the teaching plan");
+
+/** Teach from the recordings, or rehearse with the practice set. → { run_id, plan } */
+export const startTraining = ({ practice = false } = {}) =>
+  request(`/api/train?practice=${practice}`, "I couldn't start teaching the computer", POST);
+
+/** Carry on a stopped or interrupted run. */
+export const resumeTraining = (runId) =>
+  request(`/api/train/${id(runId)}/resume`, "I couldn't carry on", POST);
+
+/** Stop at the next safe point; progress is kept. */
+export const stopTraining = (runId) =>
+  request(`/api/train/${id(runId)}/cancel`, "I couldn't stop the teaching", POST);
+
+/**
+ * Keep polling while `active`: { status, active, done, failed, fraction, smartness,
+ * message, simulated, resumable }.
+ */
+export const trainProgress = (runId) =>
+  request(`/api/train/${id(runId)}`, 'I lost track of how the teaching is going');
+
+/** Oldest first: { runs: [{id, status, resumable, simulated}] }. */
+export const listRuns = () => request('/api/runs', "I couldn't find your earlier teaching");
+
+/** Local loss/WER curve: { curve, has_curve, best_val_wer }. */
+export const metrics = (runId) =>
+  request(`/api/metrics/${id(runId)}`, "I couldn't load the training metrics");
+
+/** "Where it still struggles": hardest clips and confusions. A to-do list, not a score. */
+export const evalReport = (runId) =>
+  request(`/api/eval/${id(runId)}`, "I couldn't check where it still struggles");
+
+// --- Trying and using the model -----------------------------------------------
+
+/**
+ * → { text, available, segments, srt, vtt, model: {kind: 'trained'|'base', run_id} }
+ * @param {{beam_size?: number, hotwords?: string, temperature?: number, run_id?: number}} [options]
+ */
+export function transcribe(audio, options = {}) {
+  const form = audioForm(audio);
+  for (const [key, value] of Object.entries(options)) {
+    if (value != null && value !== '') form.append(key, String(value));
   }
-  const res = await fetch(url('/api/import'), { method: 'POST', body: form });
-  return unwrap(res, "I couldn't import that folder");
-}
-
-// --- Benchmark "Arena" (advanced) -------------------------------------------
-
-/**
- * GET /api/benchmark/options — the TTS providers and ASR engines the Arena can
- * run, each with an `available` flag so the picker can disable missing ones.
- * @returns {Promise<{tts: Array<{provider:string,available:boolean,detail:string,voice:string|null}>, engines: Array<{name:string,label:string,plan:object,available:boolean,detail:string}>, defaults: {train_clips:number,eval_clips:number,medals:number}}>}
- */
-export async function getBenchmarkOptions() {
-  const res = await fetch(url('/api/benchmark/options'));
-  return unwrap(res, "I couldn't load the contest options");
-}
-
-/**
- * POST /api/benchmark — start a full TTS×ASR matrix run.
- * @param {{tts?: object[], engines?: object[], language?: string|null, train_clips?: number, eval_clips?: number, medals?: number, name?: string}} selection
- * @returns {Promise<{benchmark_id: string}>}
- */
-export async function startBenchmark(selection) {
-  const res = await fetch(url('/api/benchmark'), {
+  return request('/api/transcribe', "I couldn't understand that recording", {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(selection),
+    body: form,
   });
-  return unwrap(res, "I couldn't start the contest");
 }
 
-/**
- * GET /api/benchmark/{id} — progress + the live scoreboard payload.
- * @param {string} benchmarkId
- * @returns {Promise<{status:string,message:string,done:boolean,failed:boolean,report:object}>}
- */
-export async function benchmarkStatus(benchmarkId) {
-  const res = await fetch(url(`/api/benchmark/${encodeURIComponent(benchmarkId)}`));
-  return unwrap(res, 'I lost track of the contest');
-}
+/** { formats: [{fmt, label, real, scaffold}], default } */
+export const exportFormats = () =>
+  request('/api/export/formats', "I couldn't load the export options");
 
-/**
- * POST /api/benchmark/{id}/cancel — stop a running contest.
- * @param {string} benchmarkId
- * @returns {Promise<{cancelled: boolean}>}
- */
-export async function cancelBenchmark(benchmarkId) {
-  const res = await fetch(url(`/api/benchmark/${encodeURIComponent(benchmarkId)}/cancel`), {
-    method: 'POST',
-  });
-  return unwrap(res, "I couldn't stop the contest");
-}
+/** → { format, path, notes, real }. `real: false` means nothing usable was produced. */
+export const exportModel = (runId, fmt) =>
+  request('/api/export', "I couldn't get it ready for your computer", json({ run_id: runId, fmt }));
 
-// --- Export -----------------------------------------------------------------
+// --- Arena --------------------------------------------------------------------
 
-/**
- * POST /api/export
- * @param {string} runId
- * @param {string} fmt
- * @returns {Promise<{format: string, path: string, notes: string}>}
- */
-export async function exportModel(runId, fmt) {
-  const res = await fetch(url('/api/export'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ run_id: runId, fmt }),
-  });
-  return unwrap(res, "I couldn't get it ready for your computer");
+/** Voices, engines and languages on offer, each with an `available` flag. */
+export const getBenchmarkOptions = () =>
+  request('/api/benchmark/options', "I couldn't load the contest options");
+
+export const startBenchmark = (selection) =>
+  request('/api/benchmark', "I couldn't start the contest", json(selection));
+
+/** { status, message, done, failed, report } */
+export const benchmarkStatus = (benchmarkId) =>
+  request(`/api/benchmark/${id(benchmarkId)}`, 'I lost track of the contest');
+
+export const cancelBenchmark = (benchmarkId) =>
+  request(`/api/benchmark/${id(benchmarkId)}/cancel`, "I couldn't stop the contest", POST);
+
+// --- Help ---------------------------------------------------------------------
+
+/** Logs and a system report as a zip. Nothing is sent anywhere. */
+export async function helpBundle() {
+  const res = await fetch(url('/api/help-bundle')).catch(() => null);
+  if (!res?.ok) throw new Error("I couldn't make the help file.");
+  return res.blob();
 }

@@ -268,7 +268,7 @@ def compare_runs(
         "run_b": run_id_b,
         "wer_b": b_wer,
         "delta_wer": a_wer - b_wer if a_wer != float("inf") and b_wer != float("inf") else None,
-        "winner": run_id_a if a_wer < b_wer else run_id_b,
+        "winner": None if a_wer == b_wer else run_id_a if a_wer < b_wer else run_id_b,
     }
 
 
@@ -360,8 +360,8 @@ def cli_main():
         print(f"{'RUN_ID':<20} {'WER':>8} {'CER':>8} {'ENGINE':<16} {'STATUS':<10} {'STARTED'}")
         print("-" * 80)
         for r in rows:
-            wer_str = f"{r['wer']:.4f}" if r["wer"] else "—"
-            cer_str = f"{r['cer']:.4f}" if r["cer"] else "—"
+            wer_str = f"{r['wer']:.4f}" if r["wer"] is not None else "—"
+            cer_str = f"{r['cer']:.4f}" if r["cer"] is not None else "—"
             print(
                 f"{r['run_id']:<20} {wer_str:>8} {cer_str:>8} "
                 f"{r['engine']:<16} {r['status']:<10} {r['started_at'][:19]}"

@@ -15,7 +15,7 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=1024]
       # Hard stop: refuse to commit a private key (signing material must live
-      # only in GitHub Actions secrets — see project/docs/RELEASING.md).
+      # only in GitHub Actions secrets — see docs/features/RELEASING.md).
       - id: detect-private-key
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

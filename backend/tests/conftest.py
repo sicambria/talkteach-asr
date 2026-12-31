@@ -3,7 +3,7 @@
 The fast suite must NEVER trigger a real (multi-GB download + slow) Whisper
 fine-tune, even when the `[ml]` extras are installed in the environment. The
 engine decides real-vs-simulation partly on whether manifest clips exist on disk
-(project/docs/DECISIONS.md D-012), and tests can leave real on-disk clips lying around in the
+(docs/architecture/DECISIONS.md D-012), and tests can leave real on-disk clips lying around in the
 shared data dir — so we pin the simulation on globally here. The opt-in
 end-to-end test (`-m integration`) clears this itself to exercise the real loop.
 
@@ -26,6 +26,7 @@ import pytest
 
 # Override unconditionally (not setdefault): tests must never touch real data, even
 # if TALKTEACH_DATA is already set in the developer's/CI environment.
+os.environ["TALKTEACH_ALLOWED_HOSTS"] = "testserver"  # Starlette TestClient's host name
 os.environ["TALKTEACH_DATA"] = tempfile.mkdtemp(prefix="talkteach-test-")
 
 

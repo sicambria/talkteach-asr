@@ -9,7 +9,7 @@ the product can always rely on, and the only part with unit tests.
 
 Scope: light, language-agnostic-ish rules tuned for English speech. It does
 NOT do inverse text normalization (spoken→written numbers); that is tracked
-separately under #51's ITN note in project/docs/COMPETITIVE_GAPS.md.
+separately under #51's ITN note in docs/architecture/COMPETITIVE_GAPS.md.
 """
 
 from __future__ import annotations

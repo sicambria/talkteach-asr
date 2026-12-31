@@ -138,4 +138,3 @@ Every threshold in `director/policy.py` and `audio/quality.py` is a *proposed
 default*, not empirically tuned. `CALIBRATION.md` defines the protocol to
 turn these into measured values; until then they are marked as proposed in code
 and here. This is tracked as ROADMAP #6 (Tier C).
-</content>

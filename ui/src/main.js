@@ -1,8 +1,6 @@
+import '@fontsource-variable/nunito'; // bundled: the app works offline
 import './styles.css';
+import { mount } from 'svelte';
 import App from './App.svelte';
 
-const app = new App({
-  target: document.getElementById('app'),
-});
-
-export default app;
+export default mount(App, { target: document.getElementById('app') });

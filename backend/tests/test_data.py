@@ -121,7 +121,7 @@ def test_runs_lifecycle_and_update_whitelist(tmp_path):
         with pytest.raises(ValueError):
             db.update_run(run_id, id=999)
         with pytest.raises(ValueError):
-            db.update_run(run_id, engine="evil")
+            db.update_run(run_id, plan_json="evil")
 
         # No-op update is harmless.
         db.update_run(run_id)

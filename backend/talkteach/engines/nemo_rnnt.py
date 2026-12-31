@@ -7,7 +7,7 @@ CUDA-centric and heavy to install, so this engine is honest about its ceiling:
 CUDA device is present. Everywhere else it reports what's missing and the app falls
 back to Whisper-LoRA — and the benchmark records the cell as ``skipped`` rather than
 failing. It is therefore never part of the default or CI test path (see
-project/docs/BENCHMARKING.md and DECISIONS.md D-001).
+docs/ml/BENCHMARKING.md and DECISIONS.md D-001).
 
 The training/transcribe code below follows NeMo's standard manifest + Lightning
 recipe. It is validated on a provisioned GPU box, not in this repo's CI; treat it as

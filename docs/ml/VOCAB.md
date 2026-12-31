@@ -23,7 +23,18 @@ tokenizer.
 
 Tests: `backend/tests/test_vocab.py`.
 
-## The guarded step (rebuild a live tokenizer)
+## How training uses it
+
+`engines/_wav2vec2_train.py::load_processor` does this on its own. When the base model ships no
+tokenizer (XLS-R knows sounds, not letters), the alphabet is built from the person's own
+transcripts, lowercased and without punctuation, in whatever script they use. It is saved as
+`vocab.json` beside the checkpoints, and a resumed run reuses it, because the output layer is
+tied to that alphabet. English bases with a vocabulary of their own keep it.
+
+`backend/tests/test_languages.py` trains a tiny offline stand-in for XLS-R on Greek text to prove
+the path end to end. A full run on the real 1.2 GB base has not been measured yet.
+
+## Doing it by hand
 
 Turning a merged vocab into a working `Wav2Vec2CTCTokenizer` needs `transformers`,
 so it lives behind the usual `[ml]` guard. The recipe:

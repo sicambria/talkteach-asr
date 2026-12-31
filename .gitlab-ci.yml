@@ -3,7 +3,7 @@
 # .gitlab-ci.yml at the repo root by `kaizen init` (never clobbers an existing .gitlab-ci.yml).
 # Pair with a GitLab "merge request approvals" / protected-branch pipeline-must-succeed rule for the
 # same un-bypassable guarantee GitHub gets from branch protection on kaizen-gate.yml.
-image: node:20
+image: node:24
 
 stages:
   - enforce
@@ -12,6 +12,12 @@ kaizen-gate:
   stage: enforce
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    # The verify contract runs `make test` and `make lint`, which need the project's venv.
+    - apt-get update && apt-get install -y --no-install-recommends make python3-venv
+    - python3 -m venv backend/.venv
+    - backend/.venv/bin/pip install -e 'backend[dev]'
   script:
+    - node --test .harness/test/*.test.mjs
     - node .harness/scripts/doctor.mjs
     - node .harness/scripts/verify.mjs --phase full

@@ -18,4 +18,3 @@ The full product seeds these from the **Common Voice CC0 sentence corpus**
 `PROMPT_SETS` keyed by ISO 639-1 code, or load Common Voice's
 `sentences.tsv` for that locale and filter to short, simple sentences. Keep them
 CC0 / public-domain to stay redistributable (see `THIRD_PARTY.md`).
-</content>

@@ -4,7 +4,7 @@
 # from four ecosystems across three runtimes (Python backend, npm UI + root Tauri
 # orchestrator, Rust shell) plus the CI itself, so each gets its own entry.
 #
-# Weekly cadence is deliberate: a kids' app ships rarely and we'd rather review a
+# Weekly cadence is deliberate: TalkTeach ships rarely and we'd rather review a
 # small batch of considered bumps than a daily trickle of noise. Conventional-
 # commit prefixes match the repo's commit style.
 version: 2

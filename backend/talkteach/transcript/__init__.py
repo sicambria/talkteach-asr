@@ -3,8 +3,8 @@ and punctuation restoration — the competitive-parity batch #48–#51.
 
 Every module here is **torch-free at import time** (pure string/number logic on a
 list of ``{"start", "end", "text"}`` segments); any heavy decode is a thin guarded
-wrapper over an engine's ``transcribe``. See project/docs/DECISIONS.md D-002 for the
-pure-helper split and project/docs/COMPETITIVE_GAPS.md for why these are parity gaps.
+wrapper over an engine's ``transcribe``. See docs/architecture/DECISIONS.md D-002 for the
+pure-helper split and docs/architecture/COMPETITIVE_GAPS.md for why these are parity gaps.
 """
 
 from __future__ import annotations

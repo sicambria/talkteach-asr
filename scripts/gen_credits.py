@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Generate the in-app credits data from project/docs/THIRD_PARTY.md (roadmap #28).
+"""Generate the in-app credits data from docs/architecture/THIRD_PARTY.md (roadmap #28).
 
-Parses the licence table in project/docs/THIRD_PARTY.md and writes
+Parses the licence table in docs/architecture/THIRD_PARTY.md and writes
 ui/src/lib/credits.json, which the UI's credits screen renders. Keeping a single
 source of truth (the markdown table) means attribution can never drift from the
-documented licences. Run it in CI or a pre-release step.
+documented licences. ``--check`` (run by the test suite) only reports whether the file is
+up to date.
 
-    python scripts/gen_credits.py
+    python scripts/gen_credits.py [--check]
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SRC = REPO / "project" / "docs" / "THIRD_PARTY.md"
+SRC = REPO / "docs" / "architecture" / "THIRD_PARTY.md"
 OUT = REPO / "ui" / "src" / "lib" / "credits.json"
 
 # Matches a markdown table row: | **Name** | role | licence |
@@ -47,11 +49,16 @@ def main() -> int:
     components = parse_components(md)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "generated_from": "project/docs/THIRD_PARTY.md",
+        "generated_from": "docs/architecture/THIRD_PARTY.md",
         "note": "TalkTeach is GPL-3.0-or-later; these are its third-party components.",
         "components": components,
     }
-    OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(payload, indent=2) + "\n"
+    if "--check" in sys.argv[1:]:
+        current = OUT.is_file() and OUT.read_text(encoding="utf-8") == text
+        print("credits.json is up to date" if current else f"Out of date: run {Path(__file__).name}")
+        return 0 if current else 1
+    OUT.write_text(text, encoding="utf-8")
     print(f"Wrote {len(components)} components → {OUT.relative_to(REPO)}")
     return 0
 

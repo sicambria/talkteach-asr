@@ -19,7 +19,7 @@ from typing import Any
 # with ValueError, because column names cannot be parameterised and would
 # otherwise be an SQL-injection vector.
 _RUN_UPDATABLE_COLUMNS: frozenset[str] = frozenset(
-    {"status", "best_val_wer", "checkpoint_path", "started_at", "finished_at"}
+    {"status", "engine", "best_val_wer", "checkpoint_path", "started_at", "finished_at"}
 )
 
 
@@ -127,12 +127,20 @@ class ProjectDB:
         self._conn.execute("UPDATE clip SET transcript = ? WHERE id = ?", (transcript, clip_id))
         self._conn.commit()
 
+    def delete_clip(self, clip_id: int) -> None:
+        self._conn.execute("DELETE FROM clip WHERE id = ?", (clip_id,))
+        self._conn.commit()
+
     def set_clip_good(self, clip_id: int, is_good: bool, issues: list[str]) -> None:
         self._conn.execute(
             "UPDATE clip SET is_good = ?, issues_json = ? WHERE id = ?",
             (1 if is_good else 0, json.dumps(list(issues)), clip_id),
         )
         self._conn.commit()
+
+    def get_clip(self, clip_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM clip WHERE id = ?", (clip_id,)).fetchone()
+        return self._clip_to_dict(row) if row is not None else None
 
     def list_clips(self, only_good: bool = False) -> list[dict[str, Any]]:
         sql = "SELECT * FROM clip"

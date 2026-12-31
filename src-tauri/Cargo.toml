@@ -5,10 +5,10 @@ description = "TalkTeach — an easy-to-use speech-recognition training app"
 authors = ["TalkTeach"]
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.92" # the newest minimum among locked dependencies
 
 # The Tauri shell. Spawns the Python FastAPI backend as a sidecar so the user
-# never starts a server (see src/lib.rs and project/docs/SIDECAR.md).
+# never starts a server (see src/lib.rs and docs/features/SIDECAR.md).
 
 [lib]
 name = "talkteach_lib"

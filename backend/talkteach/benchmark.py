@@ -21,7 +21,7 @@ Methodology (why each piece matters):
   heuristics, so a comparison holds everything fixed except the engine.
 
 Comparable metrics are **WER / CER / train-time** (export formats differ per engine,
-so a single portable artifact is not the comparison axis — see project/docs/ENGINES.md).
+so a single portable artifact is not the comparison axis — see docs/ml/ENGINES.md).
 
 Run it via ``scripts/benchmark.py`` (a thin CLI over :func:`run_benchmark`).
 """
@@ -158,7 +158,7 @@ def run_benchmark(
     engine_specs = config.get("engines") or [{"name": "whisper", "plan": {}}]
     # A trained model (esp. wav2vec2, ~GBs) is only needed while its cell is being
     # scored. Delete it afterwards by default so an N-cell matrix needs disk for ONE
-    # model at a time, not N — see project/docs/LEARNINGS.md (RCA: disk-quota wedge).
+    # model at a time, not N — see docs/architecture/LEARNINGS.md (RCA: disk-quota wedge).
     keep_artifacts = bool(config.get("keep_artifacts", False))
 
     root = Path(workroot)
@@ -865,7 +865,7 @@ def report_markdown(
         "and wins the clips it transcribes with lower WER. It aggregates across voices "
         "and clip difficulty into one number; with few clips treat it as indicative.",
         "- 🥇🥈🥉 mark the top engines by ELO (ties share a medal). Engines compared on "
-        "**WER/CER/train-time**, not a single export format. See `project/docs/BENCHMARKING.md`.",
+        "**WER/CER/train-time**, not a single export format. See `docs/ml/BENCHMARKING.md`.",
         "",
     ]
     return "\n".join(lines)

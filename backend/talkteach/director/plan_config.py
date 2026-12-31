@@ -49,7 +49,7 @@ def plan_from_config(cfg: dict[str, Any] | None = None) -> TrainingPlan:
     Unknown keys raise ``KeyError`` so a typo in a benchmark config fails loudly.
     """
     cfg = dict(cfg or {})
-    known = set(_DEFAULTS) | {"lora_alpha", "rationale"}
+    known = set(_DEFAULTS) | {"lora_alpha", "rationale", "language"}
     unknown = set(cfg) - known
     if unknown:
         raise KeyError(f"unknown plan config keys: {sorted(unknown)}; known: {sorted(known)}")
@@ -74,5 +74,6 @@ def plan_from_config(cfg: dict[str, Any] | None = None) -> TrainingPlan:
         freeze_encoder=bool(pick("freeze_encoder")),
         seed=int(pick("seed")),
         grad_clip=float(pick("grad_clip")),
+        language=cfg.get("language"),
         rationale=list(cfg.get("rationale", ["pinned by plan_from_config (benchmark)"])),
     )

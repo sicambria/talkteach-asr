@@ -553,3 +553,135 @@ Consequence: the migration backlog lives as a living document (initially in
 benchmark gate become regular D-entries (like D-003 jiwer, D-009 ruff). The
 `docs/architecture/PLAN.md` Principles section records this as a standing process
 rule.
+
+## D-019 — Only TalkTeach's own window may talk to the local server
+
+Context: the server listens on `127.0.0.1`, but any website open in the person's browser can also
+reach that address. It accepted every origin, so such a page could read recordings or start jobs.
+
+Options (score /100):
+1. **Allow only the app's origins, and check the `Host` header** — 92 — closes both cross-site
+   requests and DNS rebinding with a few lines and nothing for the person to do.
+2. A secret token shared by shell and UI at start — 80 — stronger against other local programs, but
+   needs work in three layers and makes the browser development setup awkward.
+3. Restrict CORS only — 55 — browsers still *send* simple form posts, so jobs could be started.
+4. A Unix socket or named pipe — 45 — web views cannot call it directly.
+5. Leave it open — 5 — recordings of someone's voice are personal data.
+
+Decision: **Option 1.** Extra origins and hosts can be added with `TALKTEACH_ALLOWED_ORIGINS` and
+`TALKTEACH_ALLOWED_HOSTS`.
+
+Consequence: tools such as `curl` still work, because they send no `Origin`. Another program running
+as the same user can still reach the server; that is the operating system's boundary, not ours.
+
+## D-020 — Practice sounds are kept apart from real recordings
+
+Context: the practice set promised to unlock Teach but held a fraction of the minutes needed, and its
+test tones were mixed into the person's own training data.
+
+Options (score /100):
+1. **A separate practice run that is always simulated and labelled** — 90 — the promise is kept, and
+   tones never reach a real model.
+2. Ship real speech clips — 70 — a better demo, but adds size and licensing work.
+3. Lower the minimum minutes while practice clips exist — 30 — would let a poor real run start.
+4. Remove the feature — 40 — people without a microphone could no longer look around.
+
+Decision: **Option 1.** Practice clips do not count towards "good minutes", and a practice run never
+shows a score.
+
+## D-021 — Svelte 5 and Vite 8 now, new component syntax later
+
+Context: `npm audit` listed 15 advisories, fixed only in the next major versions. D-011 had postponed
+that upgrade together with TypeScript.
+
+Options (score /100):
+1. **Upgrade the tools, keep the Svelte 4 component syntax** — 88 — removes every advisory with a
+   small change. Svelte 5 still supports that syntax.
+2. Upgrade and convert every component to runes — 74 — the final destination, but a second large
+   change on top of a redesign, with no benefit people would notice.
+3. Stay on Svelte 4 — 35 — the advisories remain.
+
+Decision: **Option 1.** Only the "deprecated syntax" notices are hidden (`ui/svelte.config.js`), so
+other warnings stay visible. This replaces the Svelte part of D-011's postponement; TypeScript is
+still open.
+
+Consequence: Svelte will drop the old syntax in some future major version. The unit and browser tests
+added here make that conversion much safer.
+
+## D-022 — The browser turns recordings into WAV, up to 30 seconds
+
+Context: browsers record webm/opus, which the trainer could not read (INC-003).
+
+Options (score /100):
+1. **Convert to 16 kHz WAV in the browser, and convert again on the server when needed** — 90 —
+   works without ffmpeg, and any other format is still handled.
+2. Convert on the server only — 75 — ffmpeg becomes necessary for the most basic action.
+3. Teach each trainer to read every format — 45 — the same work in several places.
+
+Decision: **Option 1**, and recording stops by itself at 30 seconds, because Whisper listens to at
+most 30 seconds at a time and would silently lose the rest.
+
+## D-023 — One set of colour tokens, two themes, contrast checked by tests
+
+Context: several colours missed WCAG AA, there was no dark theme, and system motion settings were
+ignored.
+
+Options (score /100):
+1. **Named colour tokens for light and dark, with ratios computed in a test** — 92 — keeps the warm
+   look, and an unreadable colour fails the build.
+2. A component library — 60 — accessible by default, but it replaces the app's character.
+3. Correct single colours by hand — 50 — nothing prevents the next mistake.
+
+Decision: **Option 1.** The Nunito font (OFL) is bundled, so nothing is fetched while offline.
+
+Related choices: edits on the Check screen save by themselves, because a separate Save button was easy
+to miss; language buttons show the language's own name instead of a flag, since a flag stands for a
+country; the Arena stays the opening view, as designed earlier.
+
+## D-024 — Coverage floors come from a clean install
+
+Context: Python coverage was measured on machines with different optional packages, so no number could
+be enforced. The interface had no tests.
+
+Options (score /100):
+1. **A floor measured in a clean `[dev]` install, plus separate UI floors** — 90 — the number means
+   the same everywhere, and it can only move up.
+2. A high target such as 90% — 40 — invites mock-heavy tests of the trainers that prove little.
+3. Report without enforcing — 45 — drifts unnoticed.
+
+Decision: **Option 1.** Python: 65% including branches. UI: 85% of lines, 80% of statements and
+functions, 70% of branches. The real trainers stay outside the light suite and are covered by the
+tests that run when `[ml]` is present.
+
+## D-025 — A sweep that does not train must say so
+
+Context: `sweep_runner` scored the *untrained* base model for every combination of settings, stored the
+number as that combination's best result, and announced a winner.
+
+Options (score /100):
+1. **Label the rows `untrained`, store no best score, name no winner** — 88 — honest now, and the
+   data, scoring and registry checks stay useful.
+2. Connect real training right away — 70 — the real goal, but it needs compute and a pre-registered
+   experiment of its own.
+3. Remove the runner — 45 — loses working parts.
+
+Decision: **Option 1**, in the spirit of D-012. No banked scoreboard number came from this path.
+
+## D-026 — The project's language reaches the trainer, and new scripts get their own alphabet
+
+Context: the chosen language was not passed to Whisper. For languages outside Whisper's set, the CTC
+trainer deleted every character except A–Z, and its base model has no tokenizer (INC-005).
+
+Options (score /100):
+1. **Carry the language in the plan, and build the alphabet from the person's transcripts** — 91 —
+   uses the existing `engines/vocab.py`, and any script works.
+2. Romanise every text — 40 — people would see their language in the wrong letters.
+3. Offer only Whisper's languages — 50 — honest, but gives up a central promise.
+
+Decision: **Option 1.** Benchmark plans set no language, so banked numbers are unaffected. The policy's
+heuristics did not change; the plan only gained a field.
+
+Consequence: proven end to end with a tiny stand-in for XLS-R. Accuracy with the real base model has
+not been measured yet. The wizard still lists only Whisper's languages, because it has no sentences to
+read aloud in others; the API and command line accept any code. With little data the plan falls back to
+Whisper and leaves the language open, since Whisper rejects codes it does not know.

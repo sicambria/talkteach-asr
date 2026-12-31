@@ -1,429 +1,342 @@
 <script>
-  // The Arena: pick the languages, TTS voices, and ASR engines to compare, run the
-  // whole matrix, and see them ranked on an ELO leaderboard with 🥇🥈🥉.
+  // The Arena: pick languages, voices and engines, run every combination on the same
+  // sentences, and see them ranked.
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import {
-    getBenchmarkOptions,
-    startBenchmark,
+    OfflineError,
     benchmarkStatus,
     cancelBenchmark,
+    getBenchmarkOptions,
+    startBenchmark,
   } from '../lib/api.js';
   import { benchmark } from '../lib/store.js';
   import { BENCH_POLL_MS } from '../lib/constants.js';
+  import { t } from '../lib/i18n.js';
+  import ScrollX from '../components/ScrollX.svelte';
   import Podium from '../components/Podium.svelte';
   import Scoreboard from '../components/Scoreboard.svelte';
   import HeadToHeadGrid from '../components/HeadToHeadGrid.svelte';
+  import Meter from '../components/Meter.svelte';
 
   const dispatch = createEventDispatcher();
+  const f3 = (x) => (x == null ? '—' : x.toFixed(3));
 
-  let options = null; // { tts:[], engines:[], languages:[], default_language, defaults }
-  let langPick = new Set();
-  let ttsPick = new Set();
-  let enginePick = new Set();
+  let options = null; // { tts, engines, languages, default_language, defaults }
+  let langPick = [];
+  let ttsPick = [];
+  let enginePick = [];
   let trainClips = 6;
   let evalClips = 6;
 
   let benchId = null;
-  let status = ''; // running | done | cancelled | failed
+  let status = ''; // '' | running | done | cancelled | failed
   let message = '';
-  let report = null; // scoreboard payload
+  let report = null;
+  let total = 0; // combinations in the run on screen
   let errorMsg = '';
-  let pollTimer = null;
+  let timer;
+  let gone = false;
 
-  $: running = status === 'running';
-  $: comboCount = langPick.size * ttsPick.size * enginePick.size;
-  $: board = report?.scoreboard ?? [];
-  // Fairness brackets: each has its own podium + leaderboard so a small CPU model
-  // is never ranked against a large GPU one. Older payloads (no `brackets`) fall
-  // back to one "default" bracket holding the whole flat board.
-  $: brackets = report?.brackets ?? (board.length ? [{ category: 'default', board }] : []);
-  $: multiBracket = brackets.length > 1;
-  $: extremes = report?.clip_extremes ?? {};
-  $: perVoice = report?.per_voice ?? {};
-  $: matrix = report?.matrix ?? [];
-  $: cellsDone = matrix.length;
+  async function load() {
+    errorMsg = '';
+    try {
+      const o = await getBenchmarkOptions();
+      // Everything that can run is ticked, in one language, so a first try is one press.
+      const codes = o.languages.map((l) => l.code);
+      langPick = [codes.includes(o.default_language) ? o.default_language : codes[0]];
+      ttsPick = o.tts.filter((v) => v.available).map((v) => v.provider);
+      enginePick = o.engines.filter((e) => e.available).map((e) => e.name);
+      trainClips = o.defaults.train_clips;
+      evalClips = o.defaults.eval_clips;
+      options = o;
+    } catch (e) {
+      errorMsg = e.message;
+    }
+  }
 
   onMount(async () => {
-    try {
-      options = await getBenchmarkOptions();
-      // Pre-tick everything available so a first run is one click. Default to just
-      // the project's language so the very first contest is quick.
-      const def = options.default_language;
-      langPick = new Set(
-        options.languages.some((l) => l.code === def)
-          ? [def]
-          : options.languages.slice(0, 1).map((l) => l.code)
-      );
-      ttsPick = new Set(options.tts.filter((t) => t.available).map((t) => t.provider));
-      enginePick = new Set(options.engines.filter((e) => e.available).map((e) => e.name));
-      const d = options.defaults || {};
-      trainClips = d.train_clips ?? 6;
-      evalClips = d.eval_clips ?? 6;
-    } catch (e) {
-      errorMsg = e.message || "Couldn't load the contest options.";
-    }
-    // Re-attach to an in-flight run if you navigated away and came back.
-    const saved = $benchmark;
-    if (saved?.benchmark_id) {
-      benchId = saved.benchmark_id;
-      report = saved.report ?? null;
-      status = saved.status ?? 'running';
-      if (status === 'running') startPolling();
+    await load();
+    // Pick up a run that kept going while another screen was open.
+    if ($benchmark && !gone) {
+      ({ benchmark_id: benchId, status, report, total } = $benchmark);
+      if (status === 'running') tick();
     }
   });
 
-  onDestroy(() => stopPolling());
-
-  function toggle(set, key) {
-    const next = new Set(set);
-    next.has(key) ? next.delete(key) : next.add(key);
-    return next;
-  }
-
-  function stopPolling() {
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = null;
-  }
+  onDestroy(() => {
+    gone = true;
+    clearTimeout(timer);
+  });
 
   async function tick() {
-    if (!benchId) return;
     try {
       const r = await benchmarkStatus(benchId);
-      status = r.status;
-      message = r.message;
-      report = r.report;
-      benchmark.set({ benchmark_id: benchId, status, report });
-      if (r.done) stopPolling();
+      if (gone) return;
+      ({ status, message, report } = r);
+      benchmark.set({ benchmark_id: benchId, status, report, total });
+      if (r.done) return;
     } catch (e) {
-      errorMsg = e.message || 'Lost track of the contest.';
-      stopPolling();
+      if (gone) return;
+      if (!(e instanceof OfflineError)) {
+        status = 'failed';
+        errorMsg = e.message;
+        return;
+      }
     }
-  }
-
-  function startPolling() {
-    stopPolling();
-    tick();
-    pollTimer = setInterval(tick, BENCH_POLL_MS);
+    timer = setTimeout(tick, BENCH_POLL_MS);
   }
 
   async function run() {
     errorMsg = '';
-    if (!comboCount) {
-      errorMsg = 'Pick at least one language, one voice, and one engine.';
-      return;
-    }
     report = null;
     status = 'running';
-    message = 'Getting the contest ready…';
+    message = $t('arena.starting');
+    total = comboCount;
     try {
-      const selection = {
-        languages: [...langPick],
+      const res = await startBenchmark({
+        languages: langPick,
         tts: options.tts
-          .filter((t) => ttsPick.has(t.provider))
-          .map((t) => ({ provider: t.provider, voice: t.voice })),
+          .filter((v) => ttsPick.includes(v.provider))
+          .map(({ provider, voice }) => ({ provider, voice })),
         engines: options.engines
-          .filter((e) => enginePick.has(e.name))
-          .map((e) => ({ name: e.name, category: e.category, plan: e.plan })),
+          .filter((e) => enginePick.includes(e.name))
+          .map(({ name, category, plan }) => ({ name, category, plan })),
         train_clips: trainClips,
         eval_clips: evalClips,
-      };
-      const res = await startBenchmark(selection);
+      });
       benchId = res.benchmark_id;
-      benchmark.set({ benchmark_id: benchId, status: 'running', report: null });
-      startPolling();
+      await tick();
     } catch (e) {
       status = 'failed';
-      errorMsg = e.message || "Couldn't start the contest.";
+      errorMsg = e.message;
     }
   }
 
   async function stop() {
     try {
       await cancelBenchmark(benchId);
-      message = 'Stopping…';
+      message = $t('arena.stopping');
     } catch (e) {
-      errorMsg = e.message || "Couldn't stop the contest.";
+      errorMsg = e.message;
     }
   }
+
+  $: running = status === 'running';
+  $: comboCount = langPick.length * ttsPick.length * enginePick.length;
+  $: clipsOk = [trainClips, evalClips].every((n) => Number.isInteger(n) && n >= 1 && n <= 50);
+  $: nothingAvailable =
+    options && (!options.tts.some((v) => v.available) || !options.engines.some((e) => e.available));
+  $: board = report?.scoreboard ?? [];
+  $: cellsDone = report?.matrix?.length ?? 0;
+  // Fairness groups: a small CPU model is never ranked against a large GPU one.
+  $: brackets = report?.brackets ?? [{ category: 'default', board }];
+  $: extremes = Object.entries(report?.clip_extremes ?? {});
+  $: perVoice = Object.entries(report?.per_voice ?? {});
 </script>
 
 <section class="arena">
-  <header class="arena-head">
-    <button class="ghost" on:click={() => dispatch('back')}>← Back</button>
-    <h1>🏆 Arena</h1>
-    <p class="sub">
-      Compare speech-recognition engines: pick what to test, run them on the same sentences, and see
-      them ranked by ELO.
-    </p>
-  </header>
+  <h1>{$t('arena.title')}</h1>
+  <p>{$t('arena.sub')}</p>
+  <button class="ghost small" on:click={() => dispatch('teach')}>{$t('arena.teach_link')}</button>
 
-  {#if errorMsg}<p class="error">{errorMsg}</p>{/if}
+  {#if errorMsg}<p class="error" role="alert">{errorMsg}</p>{/if}
 
   {#if !options}
-    <p>Loading the options…</p>
+    {#if errorMsg}
+      <button on:click={load}>{$t('arena.retry')}</button>
+    {:else}
+      <p role="status">{$t('arena.loading')}</p>
+    {/if}
   {:else}
-    <!-- Picker -->
+    {#if nothingAvailable}<p class="notice">{$t('arena.none_available')}</p>{/if}
     <div class="card picker">
-      <div class="pick-col">
-        <h3>Languages</h3>
-        {#each options.languages as l}
+      <fieldset disabled={running}>
+        <legend>{$t('arena.languages')}</legend>
+        {#each options.languages as l (l.code)}
+          <label><input type="checkbox" bind:group={langPick} value={l.code} /> {l.name}</label>
+        {/each}
+      </fieldset>
+
+      <fieldset disabled={running}>
+        <legend>{$t('arena.voices')}</legend>
+        {#each options.tts as v (v.provider)}
           <label>
             <input
               type="checkbox"
-              checked={langPick.has(l.code)}
-              disabled={running}
-              on:change={() => (langPick = toggle(langPick, l.code))}
+              bind:group={ttsPick}
+              value={v.provider}
+              disabled={!v.available}
             />
-            {l.name}
-            <span class="why">({l.code})</span>
+            <span>
+              {v.provider}
+              {#if !v.available}<span class="hint" title={v.detail}>
+                  ({$t('arena.unavailable')})
+                </span>{/if}
+            </span>
           </label>
         {/each}
-      </div>
+        <p class="hint">{$t('arena.voices_note')}</p>
+      </fieldset>
 
-      <div class="pick-col">
-        <h3>Voices</h3>
-        {#each options.tts as t}
-          <label class:disabled={!t.available} title={t.available ? '' : t.detail}>
-            <input
-              type="checkbox"
-              checked={ttsPick.has(t.provider)}
-              disabled={!t.available || running}
-              on:change={() => (ttsPick = toggle(ttsPick, t.provider))}
-            />
-            {t.provider}
-            {#if !t.available}<span class="why">(unavailable)</span>{/if}
+      <fieldset disabled={running}>
+        <legend>{$t('arena.engines')}</legend>
+        {#each options.engines as e (e.name)}
+          <label>
+            <input type="checkbox" bind:group={enginePick} value={e.name} disabled={!e.available} />
+            <span>
+              {e.label}
+              {#if !e.available}<span class="hint" title={e.detail}>
+                  ({$t('arena.unavailable')})
+                </span>{/if}
+            </span>
           </label>
         {/each}
-        <p class="note">Voices speak each language's own sentences.</p>
-      </div>
+      </fieldset>
 
-      <div class="pick-col">
-        <h3>Engines</h3>
-        {#each options.engines as e}
-          <label class:disabled={!e.available} title={e.available ? '' : e.detail}>
-            <input
-              type="checkbox"
-              checked={enginePick.has(e.name)}
-              disabled={!e.available || running}
-              on:change={() => (enginePick = toggle(enginePick, e.name))}
-            />
-            {e.label || e.name}
-            {#if !e.available}<span class="why">(unavailable)</span>{/if}
-          </label>
-        {/each}
-      </div>
-
-      <div class="pick-col">
-        <h3>Sentences</h3>
-        <label class="num"
-          >For training
-          <input type="number" min="1" max="50" bind:value={trainClips} disabled={running} />
+      <fieldset disabled={running}>
+        <legend>{$t('arena.sentences')}</legend>
+        <label class="num">
+          {$t('arena.for_training')}
+          <input type="number" min="1" max="50" bind:value={trainClips} />
         </label>
-        <label class="num"
-          >For scoring
-          <input type="number" min="1" max="50" bind:value={evalClips} disabled={running} />
+        <label class="num">
+          {$t('arena.for_scoring')}
+          <input type="number" min="1" max="50" bind:value={evalClips} />
         </label>
-      </div>
+      </fieldset>
     </div>
 
-    <div class="run-row">
-      {#if running}
-        <button class="secondary" on:click={stop}>⏹ Stop</button>
-        <span class="status">{message} ({cellsDone}/{comboCount} done)</span>
-      {:else}
-        <button class="big" on:click={run} disabled={!comboCount}>
-          Run ({comboCount}
-          {comboCount === 1 ? 'combination' : 'combinations'})
-        </button>
-        {#if status}<span class="status">{message}</span>{/if}
-      {/if}
-    </div>
+    {#if running}
+      <Meter label={$t('arena.title')} value={total ? Math.round((cellsDone / total) * 100) : 0} />
+      <p role="status">{message} {$t('arena.progress', { done: cellsDone, n: total })}</p>
+      <button class="ghost" on:click={stop}>{$t('arena.stop')}</button>
+    {:else}
+      <button class="big" on:click={run} disabled={!comboCount || !clipsOk}>
+        {$t('arena.run', { n: comboCount })}
+      </button>
+      <p role="status">{comboCount ? message : $t('arena.pick')}</p>
+    {/if}
   {/if}
 
-  <!-- Results -->
-  {#if report && board.length}
-    {#if multiBracket}
-      <p class="bracket-note">
-        Engines are split into fairness brackets by size/compute class — each has its own podium, so
-        a small CPU model is never ranked against a large GPU one.
-      </p>
-    {/if}
+  {#if board.length}
+    {#if brackets.length > 1}<p>{$t('arena.brackets')}</p>{/if}
 
     {#each brackets as bk (bk.category)}
-      {#if multiBracket}
-        <h2 class="bracket-title">Bracket: <span>{bk.category}</span></h2>
-      {/if}
+      {#if brackets.length > 1}<h2>{$t('arena.bracket', { name: bk.category })}</h2>{/if}
       <Podium board={bk.board} />
-
       <div class="card">
-        <h2>Leaderboard{multiBracket ? ` — ${bk.category}` : ''}</h2>
+        <h2>{$t('arena.leaderboard')}</h2>
         <Scoreboard board={bk.board} />
       </div>
     {/each}
 
     <div class="card">
-      <h2>Head-to-head</h2>
+      <h2>{$t('arena.head_to_head')}</h2>
       <HeadToHeadGrid grid={report.head_to_head} />
     </div>
 
-    {#if Object.keys(extremes).length}
+    {#if extremes.length}
       <div class="card">
-        <h2>Easiest & hardest sentence</h2>
+        <h2>{$t('arena.extremes')}</h2>
         <div class="extremes">
-          {#each Object.entries(extremes) as [eng, ex]}
+          {#each extremes as [engine, ex] (engine)}
             <div class="ex">
-              <div class="ex-eng">{eng}</div>
-              <div class="ex-line good">
-                🟢 “{ex.best.prompt}” — {ex.best.wer.toFixed(3)}
-                <span class="dim">({ex.best.language ?? ex.best.tts})</span>
-              </div>
-              <div class="ex-line bad">
-                🔴 “{ex.worst.prompt}” — {ex.worst.wer.toFixed(3)}
-                <span class="dim">({ex.worst.language ?? ex.worst.tts})</span>
-              </div>
+              <strong>{engine}</strong>
+              {#each [['arena.easiest', ex.best], ['arena.hardest', ex.worst]] as [key, clip] (key)}
+                <p>
+                  <b>{$t(key)}:</b> “{clip.prompt}” · WER {f3(clip.wer)}
+                  ({clip.language ?? clip.tts})
+                </p>
+              {/each}
             </div>
           {/each}
         </div>
       </div>
     {/if}
 
-    {#if Object.keys(perVoice).length}
+    {#if perVoice.length}
       <div class="card">
-        <h2>Breakdown by language & voice</h2>
-        <table class="voice">
-          <thead>
-            <tr
-              ><th>Engine</th><th>Lang</th><th>Voice</th><th>WER</th><th>CER</th><th>Δ vs base</th
-              ><th>Train(s)</th></tr
-            >
-          </thead>
-          <tbody>
-            {#each Object.entries(perVoice) as [eng, rows]}
-              {#each rows as c}
-                <tr>
-                  <td class="l">{eng}</td>
-                  <td class="l">{c.language ?? '—'}</td>
-                  <td class="l">{c.voice ?? c.tts}</td>
-                  <td>{c.wer == null ? '—' : c.wer.toFixed(3)}</td>
-                  <td>{c.cer == null ? '—' : c.cer.toFixed(3)}</td>
-                  <td class:good={c.delta_wer > 0}>
-                    {c.delta_wer == null
-                      ? '—'
-                      : (c.delta_wer >= 0 ? '+' : '') + c.delta_wer.toFixed(3)}
-                  </td>
-                  <td>{c.train_seconds == null ? '—' : c.train_seconds.toFixed(1)}</td>
-                </tr>
+        <h2>{$t('arena.breakdown')}</h2>
+        <ScrollX label={$t('arena.breakdown')}>
+          <table>
+            <thead>
+              <tr>
+                {#each ['Engine', 'Lang', 'Voice', 'WER', 'CER', 'Δ vs base', 'Train (s)'] as h (h)}
+                  <th scope="col">{h}</th>
+                {/each}
+              </tr>
+            </thead>
+            <tbody>
+              {#each perVoice as [engine, rows] (engine)}
+                {#each rows as c, i (i)}
+                  <tr>
+                    <th scope="row">{engine}</th>
+                    <td>{c.language ?? '—'}</td>
+                    <td>{c.voice ?? c.tts}</td>
+                    <td>{f3(c.wer)}</td>
+                    <td>{f3(c.cer)}</td>
+                    <td class:good={c.delta_wer > 0}>
+                      {c.delta_wer > 0 ? '+' : ''}{f3(c.delta_wer)}
+                    </td>
+                    <td>{c.train_seconds?.toFixed(1) ?? '—'}</td>
+                  </tr>
+                {/each}
               {/each}
-            {/each}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </ScrollX>
       </div>
     {/if}
 
-    <p class="ground">
-      WER and CER on the shared, held-out sentences are the ground truth; ELO and the medals are a
-      leaderboard layer on top.
-    </p>
+    <p class="hint">{$t('arena.truth')}</p>
   {:else if status === 'done'}
-    <p class="status">No engine finished — check the unavailable items above.</p>
+    <p>{$t('arena.nothing')}</p>
   {/if}
 </section>
 
 <style>
   .arena {
-    max-width: 900px;
-    margin: 0 auto 60px;
-    padding: 0 16px;
-  }
-
-  .arena-head {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 24px 20px 56px;
     text-align: center;
-    margin: 10px 0 18px;
-  }
-
-  .arena-head h1 {
-    margin: 6px 0 2px;
-  }
-
-  .arena-head .ghost {
-    float: left;
-  }
-
-  .sub {
-    color: var(--tt-ink-soft);
   }
 
   .picker {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
     gap: 18px;
     text-align: left;
   }
 
-  @media (max-width: 760px) {
-    .picker {
-      grid-template-columns: repeat(2, 1fr);
-    }
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
   }
 
-  .pick-col h3 {
-    margin: 0 0 8px;
-    color: var(--tt-primary-dark);
+  legend {
+    padding: 0;
+    margin-bottom: 4px;
+    font-weight: 800;
+    color: var(--tt-text-primary);
   }
 
-  .pick-col .note {
-    color: var(--tt-ink-soft);
-    font-size: 0.8rem;
-    margin: 6px 0 0;
-  }
-
-  .pick-col label {
+  label {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 0;
-    font-size: 1rem;
+    gap: 10px;
+    min-height: 44px;
   }
 
-  .pick-col label.disabled {
-    opacity: 0.5;
-  }
-
-  .pick-col .why {
-    color: var(--tt-ink-soft);
-    font-size: 0.82rem;
-  }
-
-  label.num {
+  .num {
     justify-content: space-between;
   }
 
-  label.num input {
-    width: 72px;
-    padding: 6px 8px;
-    border-radius: 10px;
-    border: 2px solid #e3e6ee;
-    font: inherit;
-  }
-
-  .run-row {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    justify-content: center;
-    margin: 16px 0 8px;
-    flex-wrap: wrap;
-  }
-
-  .status {
-    color: var(--tt-ink-soft);
-    font-weight: 600;
-  }
-
-  .error {
-    color: var(--tt-oops);
-    font-weight: 700;
-    text-align: center;
+  .num input {
+    width: 84px;
+    padding: 6px 10px;
   }
 
   .extremes {
@@ -434,70 +347,29 @@
   }
 
   .ex {
-    background: #f7f8fb;
+    background: var(--tt-surface-2);
     border-radius: 14px;
-    padding: 10px 12px;
+    padding: 12px;
   }
 
-  .ex-eng {
-    font-weight: 800;
-    margin-bottom: 4px;
+  .ex p {
+    margin: 6px 0 0;
   }
 
-  .ex-line {
-    font-size: 0.92rem;
-  }
-
-  .dim {
-    color: var(--tt-ink-soft);
-  }
-
-  table.voice {
+  table {
     width: 100%;
-    border-collapse: collapse;
-    font-size: 0.93rem;
+    font-size: 0.95rem;
   }
 
-  table.voice th,
-  table.voice td {
+  th,
+  td {
     padding: 7px 9px;
-    text-align: right;
-    border-bottom: 1px solid #f1f2f6;
-  }
-
-  table.voice th {
-    color: var(--tt-ink-soft);
-  }
-
-  table.voice .l {
     text-align: left;
+    border-bottom: 1px solid var(--tt-line-soft);
   }
 
   td.good {
-    color: var(--tt-happy);
+    color: var(--tt-text-good);
     font-weight: 700;
-  }
-
-  .ground {
-    color: var(--tt-ink-soft);
-    font-size: 0.85rem;
-    text-align: center;
-    margin-top: 18px;
-  }
-
-  .bracket-note {
-    color: var(--tt-ink-soft);
-    text-align: center;
-    margin: 4px 0 0;
-  }
-
-  .bracket-title {
-    text-align: center;
-    margin: 28px 0 6px;
-  }
-
-  .bracket-title span {
-    color: var(--tt-primary-dark);
-    text-transform: capitalize;
   }
 </style>

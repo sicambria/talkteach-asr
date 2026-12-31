@@ -41,4 +41,3 @@ The backend binds `127.0.0.1:8756` (configurable via `TALKTEACH_PORT`). The Taur
 CSP (`tauri.conf.json`, DECISIONS.md D-005) allows `connect-src` only to that
 local origin (+ `ws:` for the live training-progress stream). A future remote
 feature (cloud fallback #27) must widen the CSP explicitly.
-</content>

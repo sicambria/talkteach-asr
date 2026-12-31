@@ -1,6 +1,6 @@
 """Real Whisper + LoRA fine-tuning — the parts that make training *real* (#1–3).
 
-This module is split into two layers on purpose (see project/docs/DECISIONS.md D-002):
+This module is split into two layers on purpose (see docs/architecture/DECISIONS.md D-002):
 
 * **Pure helpers** (top of file) — derive ``Seq2SeqTrainingArguments`` kwargs from
   a :class:`TrainingPlan`, compute WER/CER, map WER → "smartness", run the
@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from talkteach.director.types import Precision, TrainingPlan
@@ -32,13 +33,18 @@ from ._train_common import (
     NanRollbackGuard,
     cer,
     find_latest_checkpoint,
+    read_mono_16k,
     should_simulate,  # noqa: F401  (re-exported for whisper_lora/tests)
     smartness_from_wer,
+    split_dataset,
     wer,
 )
+from ._train_common import read_clip_or_none as _read_clip
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from talkteach.transcript.decode import DecodeOptions
 
     from .base import ProgressCallback, ShouldStop, TrainProgress
 
@@ -87,7 +93,7 @@ def training_arguments_kwargs(plan: TrainingPlan, workdir: str) -> dict[str, Any
         "load_best_model_at_end": True,
         "metric_for_best_model": "wer",
         "greater_is_better": False,  # lower WER is better
-        "report_to": [],  # no telemetry (project/docs/DECISIONS.md D-008)
+        "report_to": [],  # no telemetry (docs/architecture/DECISIONS.md D-008)
         "remove_unused_columns": False,  # Whisper passes a feature dict, not columns
     }
 
@@ -118,41 +124,27 @@ def build_training_arguments(plan: TrainingPlan, workdir: str):  # noqa: ANN201
 
 
 def _build_dataset(manifest: list[dict], processor, language: str | None):  # noqa: ANN001
-    """Turn the manifest into a 🤗 Dataset of (input_features, labels)."""
-    import soundfile as sf
+    """Turn the manifest into a 🤗 Dataset of (input_features, labels) plus its texts."""
     from datasets import Dataset
 
-    def _resample(samples, sr: int):  # noqa: ANN001
-        if sr == TARGET_SAMPLE_RATE:
-            return samples
-        import numpy as np
-
-        # Linear resample — adequate for 16 kHz target; librosa is optional.
-        duration = samples.shape[0] / sr
-        n_target = int(round(duration * TARGET_SAMPLE_RATE))
-        if n_target <= 1:
-            return samples
-        xp = np.linspace(0.0, 1.0, num=samples.shape[0], endpoint=False)
-        x = np.linspace(0.0, 1.0, num=n_target, endpoint=False)
-        return np.interp(x, xp, samples).astype("float32")
-
-    rows = []
+    rows: list[dict] = []
+    texts: list[str] = []
     for item in manifest:
         path, text = item.get("path", ""), item.get("text", "")
         if not os.path.isfile(path):
             continue
-        audio, sr = sf.read(path, dtype="float32", always_2d=False)
-        if getattr(audio, "ndim", 1) == 2:  # stereo → mono
-            audio = audio.mean(axis=1)
-        audio = _resample(audio, int(sr))
+        audio = _read_clip(path)
+        if audio is None:
+            continue
         feats = processor.feature_extractor(audio, sampling_rate=TARGET_SAMPLE_RATE).input_features[
             0
         ]
         labels = processor.tokenizer(text).input_ids
         rows.append({"input_features": feats, "labels": labels})
+        texts.append(text)
     if not rows:
         raise RuntimeError("No loadable training clips after decoding the manifest.")
-    return Dataset.from_list(rows)
+    return Dataset.from_list(rows), texts
 
 
 def _make_collator(processor):  # noqa: ANN001, ANN201
@@ -243,13 +235,20 @@ def run_real_training(
     processor = WhisperProcessor.from_pretrained(
         plan.base_checkpoint, language=language, task="transcribe"
     )
-    dataset = _build_dataset(manifest, processor, language)
-    # A small held-out split for genuine WER (#2). At least one eval example.
-    split = dataset.train_test_split(test_size=max(1, len(dataset) // 10), seed=plan.seed)
+    dataset, texts = _build_dataset(manifest, processor, language)
+    # A small held-out split for genuine WER (#2). At least one eval example, and no
+    # sentence on both sides (guardrail Mo3).
+    split = split_dataset(dataset, texts, plan.seed)
 
     model = WhisperForConditionalGeneration.from_pretrained(plan.base_checkpoint)
     model.config.forced_decoder_ids = None
     model.config.suppress_tokens = []
+    if language and getattr(model.generation_config, "is_multilingual", False):
+        # Otherwise every scoring pass guesses the language again, and a short clip can be
+        # "heard" in the wrong one. Saved below, so "Try it" uses it too.
+        model.generation_config.language = language
+        model.generation_config.task = "transcribe"
+    generation_config = model.generation_config
     if plan.freeze_encoder:
         model.freeze_encoder()
     lora = LoraConfig(
@@ -368,6 +367,7 @@ def run_real_training(
     # Save the adapter + processor so export (#4) can merge + convert it.
     trainer.save_model(workdir)
     processor.save_pretrained(workdir)
+    generation_config.save_pretrained(workdir)
 
     final_metrics = trainer.evaluate()
     final_wer = float(final_metrics.get("eval_wer", 1.0))
@@ -380,27 +380,28 @@ def run_real_training(
         message=(
             "Stopped. Progress was saved."
             if cancelled
-            else "All done — your computer really got smarter!"
+            else "All done — your model is ready to try!"
         ),
-        done=not cancelled,
+        done=not cancelled and not guard.tripped,
         failed=guard.tripped,
     )
 
 
-def transcribe_with_transformers(
-    audio_path: str, model_dir: str, language: str | None = None
-) -> str:
-    """Decode one clip with a trained Whisper model in ``model_dir`` (no CT2 export).
+def _model_stamp(model_dir: str) -> float:
+    """Changes when a run directory is retrained, so the cache below never goes stale."""
+    return os.stat(model_dir).st_mtime if os.path.isdir(model_dir) else 0.0
 
-    Loads the processor saved alongside the run; if ``model_dir`` is a LoRA adapter,
-    loads the base and merges the adapter in (so ``generate`` works), else loads the
-    full model directly. Used by the benchmark to score a freshly fine-tuned model.
+
+@lru_cache(maxsize=1)
+def _load_for_decoding(model_dir: str, stamp: float):  # noqa: ANN202, ARG001
+    """Load ``(processor, model)``, merging a LoRA adapter into its base if needed.
+
+    Cached (one model at a time): the "where it struggles" report decodes every clip
+    with the same model, and reloading it per clip dominated the running time.
     """
     import json as _json
 
-    import soundfile as sf
-    import torch
-    from transformers import WhisperForConditionalGeneration, WhisperProcessor
+    from transformers import GenerationConfig, WhisperForConditionalGeneration, WhisperProcessor
 
     processor = WhisperProcessor.from_pretrained(model_dir)
     adapter_cfg = os.path.join(model_dir, "adapter_config.json")
@@ -411,20 +412,41 @@ def transcribe_with_transformers(
             base_id = _json.load(fh).get("base_model_name_or_path", "openai/whisper-tiny")
         base = WhisperForConditionalGeneration.from_pretrained(base_id)
         model = PeftModel.from_pretrained(base, model_dir).merge_and_unload()
+        if os.path.isfile(os.path.join(model_dir, "generation_config.json")):
+            model.generation_config = GenerationConfig.from_pretrained(model_dir)
     else:
         model = WhisperForConditionalGeneration.from_pretrained(model_dir)
     model.eval()
+    return processor, model
 
-    audio, sr = sf.read(audio_path, dtype="float32", always_2d=False)
-    if getattr(audio, "ndim", 1) == 2:
-        audio = audio.mean(axis=1)
-    if int(sr) != TARGET_SAMPLE_RATE:
-        import librosa
 
-        audio = librosa.resample(audio, orig_sr=int(sr), target_sr=TARGET_SAMPLE_RATE)
+def generate_kwargs(options: DecodeOptions | None) -> dict[str, Any]:
+    """Map :class:`DecodeOptions` → ``generate`` kwargs (pure).
+
+    Beam width and a single fixed temperature carry over. Hotwords and the fallback
+    ladder are faster-whisper features with no direct equivalent here.
+    """
+    if options is None:
+        return {}
+    kwargs: dict[str, Any] = {"num_beams": options.beam_size}
+    if len(options.temperature) == 1 and options.temperature[0] > 0:
+        kwargs.update(do_sample=True, temperature=options.temperature[0])
+    return kwargs
+
+
+def transcribe_with_transformers(
+    audio_path: str,
+    model_dir: str,
+    language: str | None = None,
+    options: DecodeOptions | None = None,
+) -> str:
+    """Decode one clip with a trained Whisper model in ``model_dir`` (no CT2 export)."""
+    import torch
+
+    processor, model = _load_for_decoding(model_dir, _model_stamp(model_dir))
     feats = processor.feature_extractor(
-        audio, sampling_rate=TARGET_SAMPLE_RATE, return_tensors="pt"
+        read_mono_16k(audio_path), sampling_rate=TARGET_SAMPLE_RATE, return_tensors="pt"
     ).input_features
     with torch.no_grad():
-        generated = model.generate(feats)
+        generated = model.generate(feats, **generate_kwargs(options))
     return processor.batch_decode(generated, skip_special_tokens=True)[0].strip()

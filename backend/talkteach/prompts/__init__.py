@@ -4,7 +4,7 @@ Giving someone a sentence to read ("karaoke") is the fastest way to collect
 clean, *labelled* audio: the prompt IS the transcript, so the Check step has a
 ground truth to compare against. We ship a small, CC0 / public-domain starter set
 per language here; the full product seeds these from the Common Voice CC0 sentence
-corpus (see project/docs/PROMPTS.md). All sentences here are short, clear, and
+corpus (see docs/features/PROMPTS.md). All sentences here are short, clear, and
 phonetically varied. Each language's set is written **in that language** — the
 benchmark and the wizard always read prompts in the chosen language.
 """

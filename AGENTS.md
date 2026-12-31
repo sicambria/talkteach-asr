@@ -2,12 +2,15 @@
 
 ## Project Identity
 TalkTeach: offline desktop ASR training wizard. Python 3.11 (FastAPI) backend,
-Svelte 4 UI, Tauri v2 shell, GPL-3.0-or-later. See `README.md` and `OVERALL.md`.
+Svelte 5 UI, Tauri v2 shell, GPL-3.0-or-later. See `README.md` and `OVERALL.md`.
 
 ## Essential Commands
 - Test (fast, no GPU):   `cd backend && .venv/bin/python -m pytest -q`
 - Test (integration):    `TALKTEACH_RUN_INTEGRATION=1 cd backend && .venv/bin/python -m pytest -m integration`
 - Lint + type:           `make lint`
+- UI unit tests:         `make ui-test`
+- UI in a real browser:  `make ui-e2e` (set `CHROMIUM_PATH` to reuse an installed Chromium)
+- Coverage floor:        `make coverage`
 - Full PR gate:          `make prepush`
 - Benchmark:             `make benchmark`
 - Full report:           `make report`
@@ -23,8 +26,10 @@ Svelte 4 UI, Tauri v2 shell, GPL-3.0-or-later. See `README.md` and `OVERALL.md`.
 - Never confuse `[SIMULATION]` WER with real WER (D-012)
 - Pre-register experiments: metric + baseline + DoD before implementation (OVERALL.md Part B)
 - Update `docs/roadmap/ROADMAP_STATUS.md` when a roadmap item changes status
+- Plans live in `docs/plans/` (finished ones in `docs/plans/done/`)
 - Record non-obvious choices in `docs/architecture/DECISIONS.md` (top-5 scored 0-100)
-- 231 fast tests must stay green (no GPU/ML deps needed)
+- The fast tests must stay green without GPU/ML deps; coverage floors only go up (D-024)
+- UI: every string in `ui/src/lib/i18n.js`, every colour a token in `ui/src/styles.css`
 
 ## Experiment Workflow (Learning Loop)
 1. Define: create YAML in `experiments/<name>.yaml` with pre-registered metric, baseline, DoD
@@ -55,9 +60,9 @@ TalkTeach follows three standing engineering rules, documented in full at
    reproducible benchmarks.
 
 ## Guardrails (must verify before committing)
-- [ ] `make test` all green (231 tests)
+- [ ] `make prepush` all green (it mirrors CI)
 - [ ] No `[SIMULATION]` in real-path results
-- [ ] No `project/docs/` paths in any .md file (`grep -rn 'project/docs/' --include='*.md' .`)
+- [ ] No paths into the old docs folder, and credits up to date (`backend/tests/test_repo_hygiene.py`)
 - [ ] No hardcoded secrets or tokens
 - [ ] Heavy imports are function-local
 - [ ] Disk guard: `keep_artifacts` defaults false

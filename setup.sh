@@ -50,7 +50,7 @@ VENV_PY="$REPO_ROOT/backend/.venv/bin/python"
 install_system() {
   log "Installing system dependencies (Tauri WebKit/GTK + ffmpeg + espeak-ng TTS)"
   # espeak-ng is the system TTS binary the benchmark's espeak provider shells out to
-  # (project/docs/TTS.md). Tiny; installed here so the benchmark fast-path works.
+  # (docs/ml/TTS.md). Tiny; installed here so the benchmark fast-path works.
   if have apt-get; then
     sudo apt-get update
     sudo apt-get install -y \

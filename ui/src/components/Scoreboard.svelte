@@ -1,4 +1,7 @@
 <script>
+  import { t } from '../lib/i18n.js';
+  import ScrollX from './ScrollX.svelte';
+
   // The full ELO leaderboard table. WER/CER are the ground truth; ELO is the
   // headline. Δ vs base shows how much fine-tuning improved on the raw model.
   export let board = [];
@@ -10,43 +13,47 @@
   const signed = (x) => (x == null ? '—' : `${x >= 0 ? '+' : ''}${x.toFixed(3)}`);
 </script>
 
-<table class="board">
-  <thead>
-    <tr>
-      <th>#</th>
-      <th aria-label="medal"></th>
-      <th>Engine</th>
-      <th>ELO</th>
-      <th>W-L-T</th>
-      <th>Win%</th>
-      <th>WER</th>
-      <th>CER</th>
-      <th>Δ vs base</th>
-      <th>Train(s)</th>
-      <th>Conds</th>
-    </tr>
-  </thead>
-  <tbody>
-    {#each board as r, i}
-      <tr class:top={r.medal === 'gold'}>
-        <td>{i + 1}</td>
-        <td class="medal">{EMOJI[r.medal] || ''}</td>
-        <td class="engine">{r.engine}</td>
-        <td class="elo">{r.elo}</td>
-        <td>{r.wins}-{r.losses}-{r.ties}</td>
-        <td>{pct(r.win_rate)}</td>
-        <td>{f3(r.mean_wer)}</td>
-        <td>{f3(r.mean_cer)}</td>
-        <td class:good={r.mean_delta_wer > 0}>{signed(r.mean_delta_wer)}</td>
-        <td>{f1(r.mean_train_seconds)}</td>
-        <td>{r.cells}</td>
+<ScrollX label={$t('arena.leaderboard')}>
+  <table class="board">
+    <thead>
+      <tr>
+        <th scope="col">#</th>
+        <th scope="col"><span class="sr-only">Medal</span></th>
+        <th scope="col">Engine</th>
+        <th scope="col">ELO</th>
+        <th scope="col">W-L-T</th>
+        <th scope="col">Win%</th>
+        <th scope="col">WER</th>
+        <th scope="col">CER</th>
+        <th scope="col">Δ vs base</th>
+        <th scope="col">Train(s)</th>
+        <th scope="col">Conds</th>
       </tr>
-    {/each}
-    {#if !board.length}
-      <tr><td colspan="11" class="empty">No finished engines yet…</td></tr>
-    {/if}
-  </tbody>
-</table>
+    </thead>
+    <tbody>
+      {#each board as r, i (r.engine)}
+        <tr class:top={r.medal === 'gold'}>
+          <td>{i + 1}</td>
+          <td class="medal">
+            {#if r.medal}<span role="img" aria-label={r.medal}>{EMOJI[r.medal]}</span>{/if}
+          </td>
+          <th scope="row" class="engine">{r.engine}</th>
+          <td class="elo">{r.elo}</td>
+          <td>{r.wins}-{r.losses}-{r.ties}</td>
+          <td>{pct(r.win_rate)}</td>
+          <td>{f3(r.mean_wer)}</td>
+          <td>{f3(r.mean_cer)}</td>
+          <td class:good={r.mean_delta_wer > 0}>{signed(r.mean_delta_wer)}</td>
+          <td>{f1(r.mean_train_seconds)}</td>
+          <td>{r.cells}</td>
+        </tr>
+      {/each}
+      {#if !board.length}
+        <tr><td colspan="11" class="empty">{$t('arena.no_rows')}</td></tr>
+      {/if}
+    </tbody>
+  </table>
+</ScrollX>
 
 <style>
   .board {
@@ -63,22 +70,22 @@
   }
 
   th:nth-child(3),
-  td.engine {
+  th.engine {
     text-align: left;
   }
 
   thead th {
     color: var(--tt-ink-soft);
     font-weight: 700;
-    border-bottom: 2px solid #eceef3;
+    border-bottom: 2px solid var(--tt-line-soft);
   }
 
   tbody tr {
-    border-bottom: 1px solid #f1f2f6;
+    border-bottom: 1px solid var(--tt-line-soft);
   }
 
   tr.top {
-    background: rgba(255, 209, 102, 0.18);
+    background: var(--tt-tint-warn);
   }
 
   .engine {
@@ -88,7 +95,7 @@
 
   .elo {
     font-weight: 800;
-    color: var(--tt-primary-dark);
+    color: var(--tt-text-primary);
   }
 
   .medal {
@@ -97,7 +104,7 @@
   }
 
   td.good {
-    color: var(--tt-happy);
+    color: var(--tt-text-good);
     font-weight: 700;
   }
 

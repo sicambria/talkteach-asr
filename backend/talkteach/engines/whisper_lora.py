@@ -19,7 +19,7 @@ loop (in :mod:`talkteach.engines._whisper_train`) when the training deps are
 installed and the manifest points at real audio on disk; otherwise it falls back
 to a dependency-light *simulation* (see :meth:`_simulate_train` and the dispatch
 in :meth:`train`; the policy is :func:`_whisper_train.should_simulate`, recorded
-in project/docs/DECISIONS.md D-012). The simulation walks the plan's epochs, streams a rising
+in docs/architecture/DECISIONS.md D-012). The simulation walks the plan's epochs, streams a rising
 "smartness" curve, honours cooperative cancellation, and writes one JSON
 checkpoint per epoch — enough to exercise the FastAPI ``/train`` endpoint and the
 whole UI on a GPU-less machine. Its checkpoints carry a ``"mode": "SIMULATION"``
@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import time
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from talkteach.director.types import TrainingPlan
@@ -43,6 +44,7 @@ from .base import (
     ProgressCallback,
     ShouldStop,
     TrainProgress,
+    _wav_duration_or_zero,
 )
 
 if TYPE_CHECKING:
@@ -93,7 +95,7 @@ def _is_trained_hf_dir(model_dir: str) -> bool:
     )
 
 
-def _has_real_model(model_dir: str) -> bool:
+def has_real_model(model_dir: str) -> bool:
     """True if ``model_dir`` holds a real model to export (not a simulation run).
 
     The simulation writes only ``checkpoint_epoch_*.json`` markers — there's nothing
@@ -104,6 +106,14 @@ def _has_real_model(model_dir: str) -> bool:
         os.path.isfile(os.path.join(model_dir, name))
         for name in ("adapter_config.json", "config.json", "model.safetensors", "pytorch_model.bin")
     )
+
+
+@lru_cache(maxsize=1)
+def _load_faster_whisper(model_id: str):  # noqa: ANN202
+    """Load once, reuse: drafting words for N clips used to reload the model N times."""
+    from faster_whisper import WhisperModel  # type: ignore
+
+    return WhisperModel(model_id, device="auto", compute_type="default")
 
 
 class WhisperLoRAEngine(ASREngine):
@@ -139,7 +149,7 @@ class WhisperLoRAEngine(ASREngine):
     ) -> TrainProgress:
         """Run the teaching job: the real PEFT/LoRA loop, or the simulation.
 
-        Dispatch (see project/docs/DECISIONS.md D-012): the real ``Seq2SeqTrainer`` loop runs
+        Dispatch (see docs/architecture/DECISIONS.md D-012): the real ``Seq2SeqTrainer`` loop runs
         when the training deps are present, the run isn't force-simulated, and at
         least one manifest clip exists on disk. Otherwise we fall back to the
         dependency-free simulation so the whole app stays exercisable on a
@@ -159,7 +169,9 @@ class WhisperLoRAEngine(ASREngine):
                 logging.getLogger("talkteach.train").info("Simulating training: %s", reason)
             return self._simulate_train(plan, manifest, workdir, progress, should_stop)
 
-        return wt.run_real_training(plan, manifest, workdir, progress, should_stop)
+        return wt.run_real_training(
+            plan, manifest, workdir, progress, should_stop, language=plan.language
+        )
 
     def _simulate_train(
         self,
@@ -330,7 +342,7 @@ class WhisperLoRAEngine(ASREngine):
                 )
             from . import _whisper_train as wt
 
-            return wt.transcribe_with_transformers(audio_path, model_dir)
+            return wt.transcribe_with_transformers(audio_path, model_dir, options=options)
 
         if not model_dir and base_checkpoint:
             if _missing(_TRAIN_DEPS):
@@ -361,7 +373,8 @@ class WhisperLoRAEngine(ASREngine):
         trained_hf = model_dir is not None and _is_trained_hf_dir(model_dir)
         base_hf = not model_dir and bool(base_checkpoint)
         if trained_hf or base_hf:
-            return super().transcribe_segments(audio_path, model_dir, base_checkpoint)
+            text = self.transcribe(audio_path, model_dir, base_checkpoint, options)
+            return [{"start": 0.0, "end": _wav_duration_or_zero(audio_path), "text": text}]
         return self._faster_whisper_segments(audio_path, model_dir, options)
 
     def _faster_whisper_segments(
@@ -372,12 +385,10 @@ class WhisperLoRAEngine(ASREngine):
             raise EngineUnavailableError(
                 f"'Try it' needs the {_TRANSCRIBE_DEP} package — {_INSTALL_HINT}."
             )
-        from faster_whisper import WhisperModel  # type: ignore
-
         # model_dir, when given, is a CTranslate2 export of the fine-tuned model;
         # otherwise fall back to the base checkpoint name.
         model_id = model_dir or "small"
-        model = WhisperModel(model_id, device="auto", compute_type="default")
+        model = _load_faster_whisper(model_id)
         decode_kwargs = options.to_faster_whisper_kwargs() if options is not None else {}
         segments, _info = model.transcribe(audio_path, **decode_kwargs)
         return [
@@ -427,15 +438,15 @@ class WhisperLoRAEngine(ASREngine):
         (:meth:`_resolve_full_model`). The default ``ctranslate2`` target gives
         the fastest CPU inference and pairs with the faster-whisper "Try it" path;
         ``onnx`` is the streaming/edge target via sherpa-onnx (Phase 2 scaffold,
-        project/docs/DECISIONS.md D-006). ``safetensors`` (#57) writes the merged HF
+        docs/architecture/DECISIONS.md D-006). ``safetensors`` (#57) writes the merged HF
         model for interop with other runtimes you may already use;
-        ``torchscript``/``gguf`` are documented scaffolds (see project/docs/EXPORT.md).
+        ``torchscript``/``gguf`` are documented scaffolds (see docs/ml/EXPORT.md).
         When the needed dep is missing we write a manifest describing what *would* be
         produced so the flow never dead-ends.
         """
         os.makedirs(out_dir, exist_ok=True)
 
-        real_model = _has_real_model(model_dir)
+        real_model = has_real_model(model_dir)
         ct2_ready = _has(_EXPORT_DEP) and _has("transformers")
         if real_model and fmt == "safetensors" and _has("transformers"):
             # HF safetensors (#57): merge any LoRA, then re-save with safe
@@ -460,7 +471,7 @@ class WhisperLoRAEngine(ASREngine):
             )
         # torchscript: Whisper's `.generate()` (kv-cache + beam) does not `torch.jit`
         # cleanly, so we intentionally keep it (and gguf) as a documented dry-run
-        # scaffold rather than shipping a broken trace. See project/docs/EXPORT.md.
+        # scaffold rather than shipping a broken trace. See docs/ml/EXPORT.md.
         if real_model and fmt in ("ctranslate2", "ct2") and ct2_ready:
             from ctranslate2.converters import TransformersConverter  # type: ignore
 

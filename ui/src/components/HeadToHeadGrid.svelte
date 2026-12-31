@@ -1,4 +1,7 @@
 <script>
+  import { t } from '../lib/i18n.js';
+  import ScrollX from './ScrollX.svelte';
+
   // Head-to-head: how many shared clips the row engine transcribed better than
   // the column engine. The diagonal is a dash (an engine doesn't play itself).
   export let grid = {};
@@ -12,33 +15,35 @@
 </script>
 
 {#if engines.length >= 2}
-  <table class="grid">
-    <thead>
-      <tr>
-        <th></th>
-        {#each engines as b}<th>{b}</th>{/each}
-      </tr>
-    </thead>
-    <tbody>
-      {#each engines as a}
+  <ScrollX label={$t('arena.head_to_head')}>
+    <table class="grid">
+      <thead>
         <tr>
-          <th class="row-label">{a}</th>
-          {#each engines as b}
-            {#if a === b}
-              <td class="self">·</td>
-            {:else}
-              <td style="background: rgba(76,201,176,{((grid[a]?.[b] ?? 0) / max) * 0.55})">
-                {grid[a]?.[b] ?? 0}
-              </td>
-            {/if}
-          {/each}
+          <td></td>
+          {#each engines as b (b)}<th scope="col">{b}</th>{/each}
         </tr>
-      {/each}
-    </tbody>
-  </table>
-  <p class="hint">Row beat column on this many shared clips.</p>
+      </thead>
+      <tbody>
+        {#each engines as a (a)}
+          <tr>
+            <th scope="row" class="row-label">{a}</th>
+            {#each engines as b (b)}
+              {#if a === b}
+                <td class="self">·</td>
+              {:else}
+                <td style="--win: {Math.round(((grid[a]?.[b] ?? 0) / max) * 45)}%">
+                  {grid[a]?.[b] ?? 0}
+                </td>
+              {/if}
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </ScrollX>
+  <p class="hint">{$t('arena.h2h_hint')}</p>
 {:else}
-  <p class="hint">Run at least two engines to see head-to-heads.</p>
+  <p class="hint">{$t('arena.h2h_need')}</p>
 {/if}
 
 <style>
@@ -51,7 +56,7 @@
   td {
     padding: 8px 12px;
     text-align: center;
-    border: 1px solid #eceef3;
+    border: 1px solid var(--tt-line-soft);
     min-width: 56px;
   }
 
@@ -59,7 +64,7 @@
   .row-label {
     color: var(--tt-ink-soft);
     font-weight: 700;
-    background: #f7f8fb;
+    background: var(--tt-surface-2);
   }
 
   .row-label {
@@ -69,16 +74,11 @@
   td {
     font-weight: 700;
     color: var(--tt-ink);
+    background: color-mix(in srgb, var(--tt-accent-edge) var(--win, 0%), var(--tt-surface));
   }
 
   .self {
     color: var(--tt-ink-soft);
-    background: #fafbfc;
-  }
-
-  .hint {
-    color: var(--tt-ink-soft);
-    font-size: 0.85rem;
-    margin-top: 6px;
+    background: var(--tt-surface-2);
   }
 </style>

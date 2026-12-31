@@ -51,4 +51,3 @@ uv pip install -e '.[ml,vad]'   # silero + torch
 sudo apt install ffmpeg          # or bundle it (BUNDLING.md)
 .venv/bin/python -m pytest -m ffmpeg -q
 ```
-</content>

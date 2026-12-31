@@ -28,7 +28,7 @@ Please match that voice.
 | Path | What |
 |---|---|
 | `backend/talkteach/` | The Python backend — director, audio, data, reliability, engines, FastAPI app |
-| `ui/` | Svelte 4 four-screen wizard + typed API client |
+| `ui/` | Svelte 5 four-step wizard + typed API client |
 | `src-tauri/` | Tauri v2 desktop shell (sidecar-spawns the backend) |
 | `docs/` | All the prose. Start here. |
 
