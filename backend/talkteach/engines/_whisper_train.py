@@ -1,6 +1,6 @@
 """Real Whisper + LoRA fine-tuning — the parts that make training *real* (#1–3).
 
-This module is split into two layers on purpose (see project/docs/DECISIONS.md D-002):
+This module is split into two layers on purpose (see docs/architecture/DECISIONS.md D-002):
 
 * **Pure helpers** (top of file) — derive ``Seq2SeqTrainingArguments`` kwargs from
   a :class:`TrainingPlan`, compute WER/CER, map WER → "smartness", run the
@@ -93,7 +93,7 @@ def training_arguments_kwargs(plan: TrainingPlan, workdir: str) -> dict[str, Any
         "load_best_model_at_end": True,
         "metric_for_best_model": "wer",
         "greater_is_better": False,  # lower WER is better
-        "report_to": [],  # no telemetry (project/docs/DECISIONS.md D-008)
+        "report_to": [],  # no telemetry (docs/architecture/DECISIONS.md D-008)
         "remove_unused_columns": False,  # Whisper passes a feature dict, not columns
     }
 
@@ -243,6 +243,12 @@ def run_real_training(
     model = WhisperForConditionalGeneration.from_pretrained(plan.base_checkpoint)
     model.config.forced_decoder_ids = None
     model.config.suppress_tokens = []
+    if language and getattr(model.generation_config, "is_multilingual", False):
+        # Otherwise every scoring pass guesses the language again, and a short clip can be
+        # "heard" in the wrong one. Saved below, so "Try it" uses it too.
+        model.generation_config.language = language
+        model.generation_config.task = "transcribe"
+    generation_config = model.generation_config
     if plan.freeze_encoder:
         model.freeze_encoder()
     lora = LoraConfig(
@@ -361,6 +367,7 @@ def run_real_training(
     # Save the adapter + processor so export (#4) can merge + convert it.
     trainer.save_model(workdir)
     processor.save_pretrained(workdir)
+    generation_config.save_pretrained(workdir)
 
     final_metrics = trainer.evaluate()
     final_wer = float(final_metrics.get("eval_wer", 1.0))
@@ -373,7 +380,7 @@ def run_real_training(
         message=(
             "Stopped. Progress was saved."
             if cancelled
-            else "All done — your computer really got smarter!"
+            else "All done — your model is ready to try!"
         ),
         done=not cancelled and not guard.tripped,
         failed=guard.tripped,
@@ -394,7 +401,7 @@ def _load_for_decoding(model_dir: str, stamp: float):  # noqa: ANN202, ARG001
     """
     import json as _json
 
-    from transformers import WhisperForConditionalGeneration, WhisperProcessor
+    from transformers import GenerationConfig, WhisperForConditionalGeneration, WhisperProcessor
 
     processor = WhisperProcessor.from_pretrained(model_dir)
     adapter_cfg = os.path.join(model_dir, "adapter_config.json")
@@ -405,6 +412,8 @@ def _load_for_decoding(model_dir: str, stamp: float):  # noqa: ANN202, ARG001
             base_id = _json.load(fh).get("base_model_name_or_path", "openai/whisper-tiny")
         base = WhisperForConditionalGeneration.from_pretrained(base_id)
         model = PeftModel.from_pretrained(base, model_dir).merge_and_unload()
+        if os.path.isfile(os.path.join(model_dir, "generation_config.json")):
+            model.generation_config = GenerationConfig.from_pretrained(model_dir)
     else:
         model = WhisperForConditionalGeneration.from_pretrained(model_dir)
     model.eval()

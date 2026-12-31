@@ -1,7 +1,7 @@
 """Local experiment metrics — on-device loss/WER curves, no telemetry (#53).
 
 Advanced mode wants TensorBoard-style curves without any of the data leaving the
-machine (honours project/docs/DECISIONS.md D-008: off-by-default, local-only). This
+machine (honours docs/architecture/DECISIONS.md D-008: off-by-default, local-only). This
 is a tiny append-only JSONL log written into the training ``workdir`` plus pure
 readers over it — no torch, no network, no third-party tracker. The training loop
 appends a point per evaluation; the UI reads the curve back for a chart.

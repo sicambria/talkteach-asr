@@ -157,7 +157,7 @@ def _safe_clip_name(filename: str | None) -> str:
 
     A crafted filename like ``../../etc/passwd`` cannot escape the clip dir
     because the client string is discarded entirely; only a validated extension
-    survives, appended to a random uuid. See project/docs/DECISIONS.md D-004.
+    survives, appended to a random uuid. See docs/architecture/DECISIONS.md D-004.
     """
     return f"clip_{uuid.uuid4().hex}.{_safe_ext(filename)}"
 
@@ -501,7 +501,7 @@ def languages() -> dict:
     The ~99 Whisper languages (code + English name) that populate the New-Project
     picker. Languages outside this set are still trainable — the director switches
     the base model to wav2vec2/XLS-R — and `auto_detect` (no language chosen) lets
-    Whisper identify it. See director/language.py and project/docs/LANGUAGES.md.
+    Whisper identify it. See director/language.py and docs/features/LANGUAGES.md.
     """
     return {"languages": supported_languages(), "auto_detect": True}
 
@@ -1158,7 +1158,7 @@ _BENCH_DEFAULT_TTS: list[dict] = [
 ]
 # The interactive Arena offers a quick, CPU-runnable set (both in the `small`
 # fairness bracket). The full small/medium/large matrix lives in benchmarks/full.yaml
-# for a CLI run on a provisioned box — see project/docs/BENCHMARKING.md.
+# for a CLI run on a provisioned box — see docs/ml/BENCHMARKING.md.
 _BENCH_ENGINE_CATALOG: list[dict] = [
     {
         "name": "whisper",
@@ -1378,7 +1378,7 @@ def help_bundle() -> Response:
     """Export a local, redacted help bundle (logs + system report) as a zip (#41).
 
     Nothing is sent anywhere — the user downloads it and shares it
-    deliberately (privacy posture, project/docs/DECISIONS.md D-008).
+    deliberately (privacy posture, docs/architecture/DECISIONS.md D-008).
     """
     from .obs.logging import help_bundle_bytes
 

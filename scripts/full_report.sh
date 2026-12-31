@@ -42,7 +42,7 @@ echo "==> Config:  $CONFIG"
 echo "==> Workdir: $WORKDIR"
 
 # Preflight disk check. The benchmark deletes each model checkpoint once its cell is
-# scored (see project/docs/LEARNINGS.md RCA), so peak need is ~one model + the HF
+# scored (see docs/architecture/LEARNINGS.md RCA), so peak need is ~one model + the HF
 # cache — but warn early if the workdir's filesystem is nearly full, since a disk/
 # quota exhaustion mid-run corrupts the run (and can wedge the shell).
 FREE_KB="$(df -Pk "$(dirname "$WORKDIR")" 2>/dev/null | awk 'NR==2{print $4}')"

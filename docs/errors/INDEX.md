@@ -4,6 +4,9 @@
 
 | Date | Type | Status | Note |
 |------|------|--------|------|
+| 2026-12-31 | incident | resolved | [INC-005 — Languages in other scripts were taught as empty text](docs/errors/INC-005-other-scripts-became-empty-text.md) |
+| 2026-12-31 | incident | resolved | [INC-004 — Stopped runs never ended for the interface](docs/errors/INC-004-runs-that-never-ended.md) |
+| 2026-12-31 | incident | resolved | [INC-003 — "Try it" ignored the taught model, and browser recordings could not be taught](docs/errors/INC-003-try-it-ignored-the-taught-model.md) |
 | 2026-07-09 | reference | resolved | [INS-002 — Quality Gate SNR Estimate Saturates to 60 dB on Broadband Noise](docs/errors/INS-002-quality-gate-snr-saturates-on-broadband-noise.md) |
 | 2026-07-08 | reference | active | [INS-001 — LoRA Fine-Tuning Degrades In-Domain WER](docs/errors/INS-001-lora-finetune-degrades-in-domain-wer.md) |
 | 2026-07-08 | incident | resolved | [INC-002 — LibriSpeech Transcript Parsing (`.trans.txt` Naming)](docs/errors/INC-002-librichspeech-transcript-parsing.md) |

@@ -50,16 +50,16 @@ jobs:
         if: matrix.python-version == '3.11'
         run: backend/.venv/bin/mypy --config-file backend/pyproject.toml backend/talkteach
       - name: Pytest
-        run: cd backend && .venv/bin/python -m pytest -q
+        run: cd backend && .venv/bin/python -m pytest -q --cov --cov-report=term
 
   ui:
-    name: UI (build · check · format)
+    name: UI (build · check · unit · browser)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: cd ui && npm ci
@@ -71,6 +71,17 @@ jobs:
         run: cd ui && npm run format:check
       - name: ESLint
         run: cd ui && npm run lint
+      - name: Unit tests with coverage floor
+        run: cd ui && npm run coverage
+      - name: Install Chromium
+        run: cd ui && npx playwright install --with-deps chromium
+      - name: Browser journeys with accessibility checks
+        run: cd ui && npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: ui/test-results/
 
   rust:
     name: Rust (fmt · clippy · check)
@@ -111,7 +122,7 @@ jobs:
   # it needs the [ml] extra (torch) + the espeak-ng binary, so it's a separate,
   # heavier job. Runs on push/manual only (kept off the hot PR path); the espeak
   # measurement test does no training, but [ml] install + a whisper-tiny download
-  # make it slower than the light core. See project/docs/BENCHMARKING.md.
+  # make it slower than the light core. See docs/ml/BENCHMARKING.md.
   benchmark-smoke:
     name: Benchmark smoke (TTS · measurement-is-real)
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

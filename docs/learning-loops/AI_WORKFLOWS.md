@@ -9,7 +9,7 @@ the workflow templates those tools should follow.
 
 `AGENTS.md` configures every AI assistant with:
 
-- **Project identity**: Python 3.11 backend, Svelte 4 UI, Tauri v2 shell, GPL-3.0
+- **Project identity**: Python 3.11 backend, Svelte 5 UI, Tauri v2 shell, GPL-3.0
 - **Essential commands**: `make test`, `make lint`, `make prepush`, `make sota`, etc.
 - **Code conventions**: heavy ML imports function-local (D-002), simulation
   fallback, synthetic-TTS caveat (D-012)
@@ -146,7 +146,7 @@ The 11-item guardrail checklist from `AGENTS.md` applies to every AI action:
 
 1. `make test` all green (198 tests)
 2. No `[SIMULATION]` in real-path results
-3. No `project/docs/` paths in any .md file
+3. No paths into the old docs folder (`backend/tests/test_repo_hygiene.py`)
 4. No hardcoded secrets or tokens
 5. Heavy imports are function-local
 6. Disk guard: `keep_artifacts` defaults false

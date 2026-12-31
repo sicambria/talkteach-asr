@@ -1,6 +1,6 @@
 # Full review and improvement — December 2026
 
-**Type:** IMPROVEMENT · **Status:** active · **Branch:** `improve/full-review-2026-12`
+**Type:** IMPROVEMENT · **Status:** done · **Branch:** `improve/full-review-2026-12`
 
 ## Objective
 
@@ -27,6 +27,16 @@ actually use, and the automated gates are green and meaningful.
 | F13 | No user interface tests; Python coverage 60%; the safety guardrail module had no callers and no tests | medium | measured |
 | F14 | CI, the kaizen gate and the vulnerability scan had all been failing | high | run history |
 | F15 | The credits generator and many comments pointed at a folder that no longer exists | low | script crashes |
+
+Found while implementing:
+
+| # | Finding | Severity | How it was confirmed |
+|---|---------|----------|----------------------|
+| F16 | Languages outside Whisper's set became empty text and could not train; the chosen language never reached Whisper | high | code, then a real run on Greek and Hungarian text |
+| F17 | Hyperparameter sweeps recorded an untrained model as each setting's result and named a winner | high | code |
+| F18 | Focus moved to the heading one frame late and could interrupt someone already typing | low | an intermittent test failure |
+| F19 | Tied engines disappeared from the podium | low | code |
+| F20 | The test-gaming gate did not recognise `expect(…)` | medium | it rejected 29 valid tests |
 
 ## Definition of done
 

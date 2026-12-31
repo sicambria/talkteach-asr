@@ -6,7 +6,7 @@ can never emit them. This module derives the missing symbols from a corpus and
 merges them into an existing vocab **without disturbing the existing ids** (so a
 partially-trained head keeps its learned rows). The merge is pure and unit-tested;
 actually rebuilding a live 🤗 ``Wav2Vec2CTCTokenizer`` from the merged vocab is a
-thin guarded step documented in project/docs/VOCAB.md.
+thin guarded step documented in docs/ml/VOCAB.md.
 """
 
 from __future__ import annotations

@@ -1,5 +1,9 @@
 # Hyperparameter Sweeps
 
+> **Current state:** the runner does not train yet. It scores the untrained base model for each
+> combination, which proves that data, scoring and registry work. Rows are tagged `untrained`, and no
+> setting is called best (D-025). The rest of this page describes the intended workflow.
+
 Automated grid-search over training hyperparameters, powered by the sweep runner
 in `backend/talkteach/obs/sweep_runner.py`. Sweeps are the primary mechanism for
 director calibration (E19–E26 in `OVERALL.md` Part B).

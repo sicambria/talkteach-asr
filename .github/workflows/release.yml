@@ -2,7 +2,7 @@ name: Release
 
 # Signed installers for Windows + macOS + Linux on a version tag (roadmap #24).
 # SCAFFOLD: builds run on the matrix, but real code-signing/notarization need
-# secrets (see project/docs/RELEASING.md). Without them, unsigned artifacts are produced.
+# secrets (see docs/features/RELEASING.md). Without them, unsigned artifacts are produced.
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -57,7 +57,7 @@ jobs:
           npm --prefix ui install
           npm run tauri build
         # All signing material comes from GitHub Actions encrypted secrets — never
-        # the repo (see project/docs/RELEASING.md). Unset secrets are empty, so the
+        # the repo (see docs/features/RELEASING.md). Unset secrets are empty, so the
         # build still succeeds (just unsigned) until each is configured.
         env:
           # Tauri updater signature (configured ✅).

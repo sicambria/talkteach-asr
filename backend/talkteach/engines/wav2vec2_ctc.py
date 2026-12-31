@@ -12,7 +12,7 @@ none of them present. Real work that needs a missing dep raises
 separate so its dataset/collator/metrics stay torch-free at import); when deps or
 real audio are absent, training falls back to the shared dependency-free simulation
 (:func:`_train_common.simulate_training`). Export targets ONNX (via 🤗 optimum) for
-sherpa-onnx streaming/edge use. See project/docs/ENGINES.md and BENCHMARKING.md.
+sherpa-onnx streaming/edge use. See docs/ml/ENGINES.md and BENCHMARKING.md.
 """
 
 from __future__ import annotations

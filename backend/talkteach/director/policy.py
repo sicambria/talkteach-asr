@@ -225,6 +225,7 @@ def build_plan(hw: HardwareProfile, data: DataProfile, lang: LanguageProfile) ->
     )
 
     return TrainingPlan(
+        language=lang.code,
         engine=engine,
         base_checkpoint=base,
         compute=hw.compute,

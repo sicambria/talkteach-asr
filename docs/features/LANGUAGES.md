@@ -27,7 +27,7 @@ Two tiers, chosen automatically by the director (`backend/talkteach/director/`):
 ### Where you choose it
 
 On the **New Project** screen: seven friendly quick-picks (English, Spanish,
-French, German, Hungarian, Italian, Romanian) with flags, a **search box for all
+French, German, Hungarian, Italian, Romanian), a **search box for all
 99 Whisper languages**, and a "Let it figure out the language by itself" toggle.
 
 ### The 99 first-class (Whisper) languages

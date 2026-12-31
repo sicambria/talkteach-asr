@@ -10,6 +10,36 @@ versions; we'll call them out under **Changed** with a ⚠️.
 
 ## [Unreleased]
 
+### Added
+
+- **A rebuilt interface**: light and dark themes, a clear message while the server starts or is out of
+  reach, playback and removal of recordings, edits that save by themselves, a remembered project, and a
+  help dialog. See D-021 to D-023 and `docs/features/ACCESSIBILITY.md`.
+- **Carry on with a stopped run**, and `GET /api/project`, `GET /api/clips/{id}/audio`,
+  `DELETE /api/clips/{id}` and `POST /api/train/{id}/resume`.
+- **Languages in any script** can be taught outside Whisper's set; the alphabet comes from the person's
+  own transcripts (D-026).
+- **Tests**: UI unit tests, a browser journey with accessibility checks, coverage floors, and checks
+  that keep documentation paths and credits correct (D-024).
+
+### Fixed
+
+- "Try it" uses the model that was just taught, and says which model answered (INC-003).
+- The server starts on a basic installation, and browser recordings can be taught (INC-003).
+- Stopped, interrupted and failed runs end properly (INC-004).
+- The same sentence no longer appears in both the learning and the scoring part, and recordings without
+  words are not taught.
+- Practice runs no longer show a score or mix their sounds with real recordings (D-020).
+- Tied engines no longer disappear from the Arena podium.
+- Hyperparameter sweeps no longer present an untrained model as a result (D-025).
+- `scripts/gen_credits.py` works again.
+
+### Security
+
+- Only TalkTeach's own window can use the local server (D-019).
+- Dependency updates: npm from 15 known advisories to 0, Rust from 14 affected crates to 0
+  (checked on 2026-12-31).
+
 ### Changed
 
 - ⚠️ **Repositioned from a "kids' app" to Easy/Advanced tiers.** The child /

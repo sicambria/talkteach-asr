@@ -10,7 +10,7 @@ lives in :mod:`talkteach.benchmark`; this is a thin, dependency-light CLI.
     python scripts/benchmark.py --config benchmarks/quick.yaml --out results/quick.json
     python scripts/benchmark.py --config benchmarks/quick.yaml --train-clips 4 --eval-clips 3
 
-See project/docs/BENCHMARKING.md for the config schema and methodology.
+See docs/ml/BENCHMARKING.md for the config schema and methodology.
 """
 
 from __future__ import annotations

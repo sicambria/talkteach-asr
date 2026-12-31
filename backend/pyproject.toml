@@ -42,7 +42,7 @@ tts = ["piper-tts>=1.2"]
 # because pocket-tts brings torch (the [tts] group is intentionally torch-free).
 pocket-tts = ["pocket-tts>=2.1"]
 # NeMo is GPU-only and heavy; isolated so the base/[ml] installs stay light. The
-# NeMo engine self-skips without a GPU (see project/docs/BENCHMARKING.md).
+# NeMo engine self-skips without a GPU (see docs/ml/BENCHMARKING.md).
 nemo = ["nemo_toolkit[asr]>=1.23"]
 # Heavier optional capability extras (kept separate so the base stays light).
 vad = ["silero-vad>=5.0"]          # Silero VAD trim/segment (roadmap #11)
@@ -71,7 +71,7 @@ packages = ["talkteach"]
 testpaths = ["tests"]
 pythonpath = ["."]
 # Markers for paths that need heavy deps / network / a GPU and so are opt-in
-# (see project/docs/DECISIONS.md D-002). Default `pytest -q` skips none of the light tests.
+# (see docs/architecture/DECISIONS.md D-002). Default `pytest -q` skips none of the light tests.
 markers = [
     "integration: end-to-end run needing [ml] deps + network/GPU (opt-in)",
     "ffmpeg: needs the ffmpeg binary on PATH (opt-in)",
@@ -79,7 +79,7 @@ markers = [
 ]
 # Starlette's TestClient emits a deprecation about httpx (roadmap #42). It's a
 # test-only transport detail we don't control; silence the noise so a real
-# warning stands out. Tracked in project/docs/DEPENDENCIES.md. audioop is a stdlib
+# warning stands out. Tracked in docs/architecture/DEPENDENCIES.md. audioop is a stdlib
 # module the TTS resampler uses on 3.10–3.12 (numpy fallback on 3.13+); its
 # deprecation is expected and not actionable here.
 filterwarnings = [
@@ -89,7 +89,7 @@ filterwarnings = [
 ]
 
 # --- Lint / format (ruff) -----------------------------------------------------
-# Single fast tool replacing flake8/isort/black/pyupgrade (project/docs/DECISIONS.md D-009).
+# Single fast tool replacing flake8/isort/black/pyupgrade (docs/architecture/DECISIONS.md D-009).
 [tool.ruff]
 line-length = 100
 target-version = "py310"
@@ -132,3 +132,14 @@ disallow_untyped_defs = false
 [[tool.mypy.overrides]]
 module = ["talkteach.engines._whisper_train", "talkteach.engines._wav2vec2_train"]
 ignore_errors = true
+
+# --- Coverage -----------------------------------------------------------------
+# Measured from a clean `[dev]` install, as CI does. What stays uncovered is mostly the real
+# trainers and SOTA harness, which need [ml]; they are exercised by the opt-in integration
+# tests rather than by mocks. The floor only ever goes up (D-024).
+[tool.coverage.run]
+source = ["talkteach"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 65

@@ -134,4 +134,3 @@ cd ui && npm run build && npx svelte-check
 # Opt-in heavy paths (provisioned machine)
 TALKTEACH_RUN_INTEGRATION=1 .venv/bin/python -m pytest -m integration
 ```
-</content>

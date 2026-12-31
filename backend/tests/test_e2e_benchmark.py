@@ -1,6 +1,6 @@
 """End-to-end benchmark tests — the proof that WER means something here.
 
-Two tiers, deliberately split (see project/docs/BENCHMARKING.md):
+Two tiers, deliberately split (see docs/ml/BENCHMARKING.md):
 
 * **measurement-is-real (``-m espeak``, the CI fast-path):** NO training. Transcribe
   clean TTS speech with a base model → low WER; transcribe *tones* labelled with the

@@ -1,7 +1,7 @@
 """Subtitle / caption output — SRT, VTT, and timestamped plain text (#48).
 
 "Subtitle this video" is a top real-world ASR use case the product did not serve
-(see project/docs/FORMATS.md). This module is pure formatting over a list of
+(see docs/architecture/FORMATS.md). This module is pure formatting over a list of
 timestamped segments — no ML, no I/O — so it is unit-tested directly. The segments
 come from the engine's segment-returning decode (see
 ``whisper_lora.transcribe_segments``) or the long-form chunker (#49).

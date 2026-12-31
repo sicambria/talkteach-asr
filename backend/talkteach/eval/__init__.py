@@ -2,7 +2,7 @@
 
 jiwer-only (no torch), so it runs in the dep-light test job. Powers active learning
 (#32: which clips are worst) and Advanced mode insight. See
-project/docs/COMPETITIVE_GAPS.md #52.
+docs/architecture/COMPETITIVE_GAPS.md #52.
 """
 
 from __future__ import annotations

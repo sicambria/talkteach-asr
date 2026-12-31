@@ -30,4 +30,3 @@ and non-secret env is kept.
 
 Off, by design. If a future opt-in telemetry feature is added it MUST be
 explicit, documented here, and widen the Tauri CSP (D-005) — never on by default.
-</content>

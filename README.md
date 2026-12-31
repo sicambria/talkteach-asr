@@ -21,7 +21,7 @@ GUI that actually trains state-of-the-art ASR models.* TalkTeach is mostly
 
 > **Status: Phase 0, in progress.** The Python backend (director,
 > audio pipeline, data layer, reliability pre-flight, FastAPI job server) is real
-> and tested: **110+ passing fast tests** (no GPU or ML deps). **Real Whisper-LoRA
+> and tested: a fast test suite runs without a GPU or ML packages. **Real Whisper-LoRA
 > training is implemented** — a PEFT/LoRA `Seq2SeqTrainer` loop with measured WER
 > and safety rails, verified end-to-end on `whisper-tiny` via the opt-in
 > `integration` test. It trains for real when the `[ml]` extra is installed and
@@ -51,7 +51,7 @@ for exactly that reason.
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ Shell:  Tauri (Rust)  — src-tauri/      [scaffolded]          │
-│ UI:     Svelte 4 wizard — ui/           [scaffolded]          │
+│ UI:     Svelte 5 wizard — ui/           [REAL]                │
 │  🏆 Arena (default) · Record → Check → Teach → Try wizard      │
 ├──────────────────────────────────────────────────────────────┤
 │ API:    FastAPI job server — backend/talkteach/app.py  [REAL] │
@@ -76,9 +76,10 @@ for exactly that reason.
 
 **Speech** (what the model learns): the **~99 Whisper languages** are first-class —
 pick one from the New-Project screen's quick-picks or its searchable box (served
-live from `GET /api/languages`). A language **outside** Whisper's set is still
-trainable: the director automatically switches the base model to **wav2vec2 /
-XLS-R**, so low-resource and even unwritten languages work given enough audio. Or
+live from `GET /api/languages`). A language **outside** Whisper's set can
+be taught too: the director switches to **wav2vec2 / XLS-R** and builds the alphabet from
+your own transcripts, in any script. It needs more audio, and accuracy there has not been
+measured yet. Or
 choose **"Let it figure out"** and Whisper auto-detects. Full list + details:
 [`docs/features/LANGUAGES.md`](docs/features/LANGUAGES.md).
 
@@ -93,7 +94,7 @@ Requires Python ≥ 3.10 and [`uv`](https://github.com/astral-sh/uv) (or pip).
 cd backend
 uv venv .venv && source .venv/bin/activate
 uv pip install -e .            # light deps only — no GPU, no ML framework needed
-pytest -q                      # 97 tests, ~1.3s (no GPU/ML deps needed)
+pytest -q                      # seconds; no GPU or ML packages needed
 python -m talkteach.app        # serves http://127.0.0.1:8756
 ```
 
@@ -161,7 +162,7 @@ the Vite-only `npm run dev` browser preview, run the backend manually on `:8756`
 | `backend/talkteach/tts/` | TTS providers (espeak + piper) — synthetic *speech* for testing/benchmarking | **Real**; `[tts]` extra / espeak-ng binary |
 | `backend/talkteach/benchmark.py` + `benchmarks/` | TTS × ASR benchmark — compare engines on real synthetic speech (WER/CER/time), ranked on an ELO podium with 🥇🥈🥉 medals + detail views | **Real**; `scripts/benchmark.py`, the `/api/benchmark` endpoints, or the Advanced **Arena** screen |
 | `backend/talkteach/app.py` | FastAPI job server | **Real + tested** |
-| `ui/` | Svelte 4 four-screen wizard + Advanced **Arena** scoreboard, wired to the live API | **Builds + svelte-check/eslint/prettier clean** |
+| `ui/` | Svelte 5 four-step wizard + **Arena** scoreboard, wired to the live API | **Unit, browser and accessibility tests in CI** |
 | `src-tauri/` | Tauri v2 shell — spawns the backend as a sidecar | **Compiles + runs** (verified end-to-end); needs WebKit/GTK present |
 | `docs/` | Status matrix, decisions, per-feature design docs | — |
 

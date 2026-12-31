@@ -14,9 +14,11 @@ plan's LoRA fields are Whisper-specific and intentionally unused here.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import unicodedata
 from typing import TYPE_CHECKING
 
 from talkteach.director.types import TrainingPlan
@@ -31,6 +33,7 @@ from ._train_common import (
     split_dataset,
     wer,
 )
+from .vocab import build_ctc_vocab
 
 if TYPE_CHECKING:
     from .base import ProgressCallback, ShouldStop, TrainProgress
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("talkteach.train")
 
 TARGET_SAMPLE_RATE = 16_000
+VOCAB_FILE = "vocab.json"
 # Characters a default English CTC tokenizer (e.g. wav2vec2-base-960h) knows.
 _CTC_KEEP = re.compile(r"[^A-Z' ]+")
 
@@ -50,6 +54,51 @@ def normalize_for_ctc(text: str) -> str:
     the loss and WER reflect the words, not tokenizer artefacts.
     """
     return _CTC_KEEP.sub("", text.upper()).strip()
+
+
+def normalize_for_own_vocab(text: str) -> str:
+    """Lowercase words in any script, without punctuation.
+
+    Letters, combining marks, digits and apostrophes stay; everything else becomes a
+    space. Used when the alphabet is built from the person's own recordings.
+    """
+    folded = unicodedata.normalize("NFC", text).lower().replace("’", "'")
+    kept = (c if c == "'" or unicodedata.category(c)[0] in "LMN" else " " for c in folded)
+    return " ".join("".join(kept).split())
+
+
+def load_processor(base: str, texts: list[str], workdir: str):  # noqa: ANN201
+    """The base model's processor, or a new one with an alphabet taken from ``texts``.
+
+    Returns ``(processor, normalize)``. Pretrained multilingual bases such as XLS-R ship
+    without a tokenizer: they know sounds, not letters. A resumed run reuses the alphabet
+    it started with, because the checkpoint's output layer is tied to it.
+    """
+    from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2FeatureExtractor, Wav2Vec2Processor
+    from transformers.utils import cached_file
+
+    own = os.path.join(workdir, VOCAB_FILE)
+    has_letters = cached_file(
+        base,
+        VOCAB_FILE,
+        _raise_exceptions_for_missing_entries=False,
+        _raise_exceptions_for_connection_errors=False,
+    )
+    if has_letters:
+        return Wav2Vec2Processor.from_pretrained(base), normalize_for_ctc
+
+    if not (os.path.isfile(own) and find_latest_checkpoint(workdir)):
+        vocab = build_ctc_vocab([normalize_for_own_vocab(t) for t in texts])
+        with open(own, "w", encoding="utf-8") as fh:
+            json.dump(vocab, fh, ensure_ascii=False)
+    tokenizer = Wav2Vec2CTCTokenizer(
+        own, unk_token="<unk>", pad_token="<pad>", word_delimiter_token="|"
+    )
+    extractor = Wav2Vec2FeatureExtractor(
+        sampling_rate=TARGET_SAMPLE_RATE, do_normalize=True, return_attention_mask=True
+    )
+    processor = Wav2Vec2Processor(feature_extractor=extractor, tokenizer=tokenizer)
+    return processor, normalize_for_own_vocab
 
 
 def build_training_arguments(plan: TrainingPlan, workdir: str):  # noqa: ANN201
@@ -78,7 +127,7 @@ def build_training_arguments(plan: TrainingPlan, workdir: str):  # noqa: ANN201
         "load_best_model_at_end": True,
         "metric_for_best_model": "wer",
         "greater_is_better": False,
-        "report_to": [],  # no telemetry (project/docs/DECISIONS.md D-008)
+        "report_to": [],  # no telemetry (docs/architecture/DECISIONS.md D-008)
     }
     for strat_key in ("eval_strategy", "evaluation_strategy"):
         try:
@@ -89,7 +138,7 @@ def build_training_arguments(plan: TrainingPlan, workdir: str):  # noqa: ANN201
     return TrainingArguments(**kwargs)
 
 
-def _build_dataset(manifest: list[dict], processor):  # noqa: ANN001, ANN202
+def _build_dataset(manifest: list[dict], processor, normalize):  # noqa: ANN001, ANN202
     """Turn the manifest into a 🤗 Dataset of (input_values, labels) for CTC."""
     from datasets import Dataset
 
@@ -105,7 +154,7 @@ def _build_dataset(manifest: list[dict], processor):  # noqa: ANN001, ANN202
         input_values = processor(audio, sampling_rate=TARGET_SAMPLE_RATE).input_values[0]
         # Tokenize the (CTC-normalised) transcript directly; the deprecated
         # as_target_processor() context manager clashes with default kwargs.
-        labels = processor.tokenizer(normalize_for_ctc(text)).input_ids
+        labels = processor.tokenizer(normalize(text)).input_ids
         rows.append({"input_values": input_values, "labels": labels})
         texts.append(text)
     if not rows:
@@ -152,10 +201,9 @@ def run_real_training(
     workdir: str,
     progress: ProgressCallback | None,
     should_stop: ShouldStop | None,
-    language: str | None = None,
 ) -> TrainProgress:
     """The real wav2vec2 CTC ``Trainer`` loop with measured WER and safety rails."""
-    from transformers import Trainer, TrainerCallback, Wav2Vec2ForCTC, Wav2Vec2Processor
+    from transformers import Trainer, TrainerCallback, Wav2Vec2ForCTC
 
     from talkteach.obs import experiment as exp
 
@@ -170,8 +218,10 @@ def run_real_training(
 
     emit(TrainProgress(0, plan.epochs, 0.0, None, "Getting the computer ready to learn…"))
 
-    processor = Wav2Vec2Processor.from_pretrained(plan.base_checkpoint)
-    dataset, texts = _build_dataset(manifest, processor)
+    processor, normalize = load_processor(
+        plan.base_checkpoint, [item.get("text", "") for item in manifest], workdir
+    )
+    dataset, texts = _build_dataset(manifest, processor, normalize)
     split = split_dataset(dataset, texts, plan.seed)
 
     model = Wav2Vec2ForCTC.from_pretrained(
@@ -181,6 +231,7 @@ def run_real_training(
         # label length yields inf → nan otherwise). Essential for short TTS clips.
         ctc_zero_infinity=True,
         pad_token_id=processor.tokenizer.pad_token_id,
+        vocab_size=len(processor.tokenizer),
     )
     # SpecAugment time/feature masking destabilises (NaN) on the short clips this
     # app trains on; disable it for fine-tuning. The feature encoder is frozen as
@@ -285,7 +336,7 @@ def run_real_training(
         message=(
             "Stopped. Progress was saved."
             if cancelled
-            else "All done — your computer really got smarter!"
+            else "All done — your model is ready to try!"
         ),
         done=not cancelled and not guard.tripped,
         failed=guard.tripped,

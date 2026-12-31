@@ -15,7 +15,7 @@ Everything on screen uses plain language — never jargon.
 
 ## Run it
 
-You need [Node.js](https://nodejs.org) installed.
+You need [Node.js](https://nodejs.org) 24 (see `.nvmrc`).
 
 ```bash
 cd ui
@@ -41,17 +41,32 @@ npm run tauri dev    # runs the Svelte UI inside the Tauri window
 The UI talks to a Python **FastAPI** backend at `http://127.0.0.1:8756`.
 That base URL lives in one place: `src/lib/constants.js`.
 
-**The backend must be running on port 8756** for recording, checking, teaching,
-and trying to work. In Phase 1 the Tauri shell will start it automatically as a
-sidecar; for now, start it yourself.
+The desktop app starts it for you. For browser development, start it yourself (see the main README).
+Until it answers, the app shows a friendly waiting screen and keeps looking.
 
 ## Where things are
 
-| Path                   | What it is                                              |
-| ---------------------- | ------------------------------------------------------- |
-| `src/App.svelte`       | Wizard host: step state, stepper, mascot, Advanced gear |
-| `src/screens/`         | The five screens (Screen0–Screen4)                      |
-| `src/lib/api.js`       | Typed client for every backend endpoint                 |
-| `src/lib/store.js`     | Shared state (project, sufficiency, run, advanced mode) |
-| `src/lib/constants.js` | Backend URL and other shared constants                  |
-| `src/styles.css`       | Simple theme                                            |
+| Path                  | What it is                                                            |
+| --------------------- | --------------------------------------------------------------------- |
+| `src/App.svelte`      | App host: waiting for the server, navigation, wizard steps            |
+| `src/screens/`        | New project, "Is everything ready?", Record, Check, Teach, Try, Arena |
+| `src/components/`     | Shared pieces such as the microphone button and progress bar          |
+| `src/lib/api.js`      | Client for every backend endpoint, with friendly error messages       |
+| `src/lib/recorder.js` | Recording and conversion to WAV                                       |
+| `src/lib/i18n.js`     | Every sentence on screen                                              |
+| `src/styles.css`      | Colour tokens for light and dark, and shared styles                   |
+
+## Checks
+
+```bash
+npm run check      # types and templates
+npm run lint
+npm test           # unit tests (npm run coverage adds the floor)
+npm run e2e        # the whole journey in a real browser, with accessibility checks
+```
+
+`npm run e2e` needs Chromium: run `npx playwright install chromium` once, or set `CHROMIUM_PATH` to
+one you already have. It uses a pretend server and a pretend microphone.
+
+When you add text, add it to `i18n.js`. When you add a colour, add a token in `styles.css`. The tests
+will point out anything missed.

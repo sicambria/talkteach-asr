@@ -1,7 +1,7 @@
 // i18n for the TalkTeach UI (roadmap #36).
 //
 // Every sentence the UI shows lives here under a key, and screens use `$t('key')`, so the
-// app can be translated without touching a screen. See docs/architecture/I18N.md.
+// app can be translated without touching a screen. See docs/features/I18N.md.
 import { writable, derived } from 'svelte/store';
 
 // The English base catalog. Add a language by adding another map — missing keys

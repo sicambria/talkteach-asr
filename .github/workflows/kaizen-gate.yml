@@ -10,7 +10,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+        with: { node-version-file: .nvmrc }
+      # The verify contract runs `make test` and `make lint`, which need the project's venv.
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up the Python environment
+        run: |
+          uv venv backend/.venv --python 3.11
+          VIRTUAL_ENV=backend/.venv uv pip install -e 'backend[dev]'
+      - name: Gate self-tests
+        run: node --test .harness/test/*.test.mjs
       - name: Doctor (enforcement integrity)
         run: node .harness/scripts/doctor.mjs
       - name: Core guardrails chain

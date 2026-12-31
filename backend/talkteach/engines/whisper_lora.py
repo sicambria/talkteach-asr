@@ -19,7 +19,7 @@ loop (in :mod:`talkteach.engines._whisper_train`) when the training deps are
 installed and the manifest points at real audio on disk; otherwise it falls back
 to a dependency-light *simulation* (see :meth:`_simulate_train` and the dispatch
 in :meth:`train`; the policy is :func:`_whisper_train.should_simulate`, recorded
-in project/docs/DECISIONS.md D-012). The simulation walks the plan's epochs, streams a rising
+in docs/architecture/DECISIONS.md D-012). The simulation walks the plan's epochs, streams a rising
 "smartness" curve, honours cooperative cancellation, and writes one JSON
 checkpoint per epoch — enough to exercise the FastAPI ``/train`` endpoint and the
 whole UI on a GPU-less machine. Its checkpoints carry a ``"mode": "SIMULATION"``
@@ -149,7 +149,7 @@ class WhisperLoRAEngine(ASREngine):
     ) -> TrainProgress:
         """Run the teaching job: the real PEFT/LoRA loop, or the simulation.
 
-        Dispatch (see project/docs/DECISIONS.md D-012): the real ``Seq2SeqTrainer`` loop runs
+        Dispatch (see docs/architecture/DECISIONS.md D-012): the real ``Seq2SeqTrainer`` loop runs
         when the training deps are present, the run isn't force-simulated, and at
         least one manifest clip exists on disk. Otherwise we fall back to the
         dependency-free simulation so the whole app stays exercisable on a
@@ -169,7 +169,9 @@ class WhisperLoRAEngine(ASREngine):
                 logging.getLogger("talkteach.train").info("Simulating training: %s", reason)
             return self._simulate_train(plan, manifest, workdir, progress, should_stop)
 
-        return wt.run_real_training(plan, manifest, workdir, progress, should_stop)
+        return wt.run_real_training(
+            plan, manifest, workdir, progress, should_stop, language=plan.language
+        )
 
     def _simulate_train(
         self,
@@ -436,9 +438,9 @@ class WhisperLoRAEngine(ASREngine):
         (:meth:`_resolve_full_model`). The default ``ctranslate2`` target gives
         the fastest CPU inference and pairs with the faster-whisper "Try it" path;
         ``onnx`` is the streaming/edge target via sherpa-onnx (Phase 2 scaffold,
-        project/docs/DECISIONS.md D-006). ``safetensors`` (#57) writes the merged HF
+        docs/architecture/DECISIONS.md D-006). ``safetensors`` (#57) writes the merged HF
         model for interop with other runtimes you may already use;
-        ``torchscript``/``gguf`` are documented scaffolds (see project/docs/EXPORT.md).
+        ``torchscript``/``gguf`` are documented scaffolds (see docs/ml/EXPORT.md).
         When the needed dep is missing we write a manifest describing what *would* be
         produced so the flow never dead-ends.
         """
@@ -469,7 +471,7 @@ class WhisperLoRAEngine(ASREngine):
             )
         # torchscript: Whisper's `.generate()` (kv-cache + beam) does not `torch.jit`
         # cleanly, so we intentionally keep it (and gguf) as a documented dry-run
-        # scaffold rather than shipping a broken trace. See project/docs/EXPORT.md.
+        # scaffold rather than shipping a broken trace. See docs/ml/EXPORT.md.
         if real_model and fmt in ("ctranslate2", "ct2") and ct2_ready:
             from ctranslate2.converters import TransformersConverter  # type: ignore
 

@@ -100,6 +100,8 @@ class TrainingPlan:
     grad_clip: float
     # Human-readable trace of *why* each choice was made — surfaced in Advanced mode.
     rationale: list[str] = field(default_factory=list)
+    # The project's language code; None lets the model work it out.
+    language: str | None = None
 
     @property
     def effective_batch(self) -> int:
