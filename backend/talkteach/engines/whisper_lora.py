@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import time
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from talkteach.director.types import TrainingPlan
@@ -43,6 +44,7 @@ from .base import (
     ProgressCallback,
     ShouldStop,
     TrainProgress,
+    _wav_duration_or_zero,
 )
 
 if TYPE_CHECKING:
@@ -93,7 +95,7 @@ def _is_trained_hf_dir(model_dir: str) -> bool:
     )
 
 
-def _has_real_model(model_dir: str) -> bool:
+def has_real_model(model_dir: str) -> bool:
     """True if ``model_dir`` holds a real model to export (not a simulation run).
 
     The simulation writes only ``checkpoint_epoch_*.json`` markers — there's nothing
@@ -104,6 +106,14 @@ def _has_real_model(model_dir: str) -> bool:
         os.path.isfile(os.path.join(model_dir, name))
         for name in ("adapter_config.json", "config.json", "model.safetensors", "pytorch_model.bin")
     )
+
+
+@lru_cache(maxsize=1)
+def _load_faster_whisper(model_id: str):  # noqa: ANN202
+    """Load once, reuse: drafting words for N clips used to reload the model N times."""
+    from faster_whisper import WhisperModel  # type: ignore
+
+    return WhisperModel(model_id, device="auto", compute_type="default")
 
 
 class WhisperLoRAEngine(ASREngine):
@@ -330,7 +340,7 @@ class WhisperLoRAEngine(ASREngine):
                 )
             from . import _whisper_train as wt
 
-            return wt.transcribe_with_transformers(audio_path, model_dir)
+            return wt.transcribe_with_transformers(audio_path, model_dir, options=options)
 
         if not model_dir and base_checkpoint:
             if _missing(_TRAIN_DEPS):
@@ -361,7 +371,8 @@ class WhisperLoRAEngine(ASREngine):
         trained_hf = model_dir is not None and _is_trained_hf_dir(model_dir)
         base_hf = not model_dir and bool(base_checkpoint)
         if trained_hf or base_hf:
-            return super().transcribe_segments(audio_path, model_dir, base_checkpoint)
+            text = self.transcribe(audio_path, model_dir, base_checkpoint, options)
+            return [{"start": 0.0, "end": _wav_duration_or_zero(audio_path), "text": text}]
         return self._faster_whisper_segments(audio_path, model_dir, options)
 
     def _faster_whisper_segments(
@@ -372,12 +383,10 @@ class WhisperLoRAEngine(ASREngine):
             raise EngineUnavailableError(
                 f"'Try it' needs the {_TRANSCRIBE_DEP} package — {_INSTALL_HINT}."
             )
-        from faster_whisper import WhisperModel  # type: ignore
-
         # model_dir, when given, is a CTranslate2 export of the fine-tuned model;
         # otherwise fall back to the base checkpoint name.
         model_id = model_dir or "small"
-        model = WhisperModel(model_id, device="auto", compute_type="default")
+        model = _load_faster_whisper(model_id)
         decode_kwargs = options.to_faster_whisper_kwargs() if options is not None else {}
         segments, _info = model.transcribe(audio_path, **decode_kwargs)
         return [
@@ -435,7 +444,7 @@ class WhisperLoRAEngine(ASREngine):
         """
         os.makedirs(out_dir, exist_ok=True)
 
-        real_model = _has_real_model(model_dir)
+        real_model = has_real_model(model_dir)
         ct2_ready = _has(_EXPORT_DEP) and _has("transformers")
         if real_model and fmt == "safetensors" and _has("transformers"):
             # HF safetensors (#57): merge any LoRA, then re-save with safe

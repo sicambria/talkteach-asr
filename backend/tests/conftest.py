@@ -26,6 +26,7 @@ import pytest
 
 # Override unconditionally (not setdefault): tests must never touch real data, even
 # if TALKTEACH_DATA is already set in the developer's/CI environment.
+os.environ["TALKTEACH_ALLOWED_HOSTS"] = "testserver"  # Starlette TestClient's host name
 os.environ["TALKTEACH_DATA"] = tempfile.mkdtemp(prefix="talkteach-test-")
 
 

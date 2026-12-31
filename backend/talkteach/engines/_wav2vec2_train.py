@@ -25,7 +25,10 @@ from ._train_common import (
     NanRollbackGuard,
     cer,
     find_latest_checkpoint,
+    read_clip_or_none,
+    read_mono_16k,
     smartness_from_wer,
+    split_dataset,
     wer,
 )
 
@@ -88,29 +91,26 @@ def build_training_arguments(plan: TrainingPlan, workdir: str):  # noqa: ANN201
 
 def _build_dataset(manifest: list[dict], processor):  # noqa: ANN001, ANN202
     """Turn the manifest into a 🤗 Dataset of (input_values, labels) for CTC."""
-    import soundfile as sf
     from datasets import Dataset
 
-    rows = []
+    rows: list[dict] = []
+    texts: list[str] = []
     for item in manifest:
         path, text = item.get("path", ""), item.get("text", "")
         if not os.path.isfile(path):
             continue
-        audio, sr = sf.read(path, dtype="float32", always_2d=False)
-        if getattr(audio, "ndim", 1) == 2:
-            audio = audio.mean(axis=1)
-        if int(sr) != TARGET_SAMPLE_RATE:
-            import librosa
-
-            audio = librosa.resample(audio, orig_sr=int(sr), target_sr=TARGET_SAMPLE_RATE)
+        audio = read_clip_or_none(path)
+        if audio is None:
+            continue
         input_values = processor(audio, sampling_rate=TARGET_SAMPLE_RATE).input_values[0]
         # Tokenize the (CTC-normalised) transcript directly; the deprecated
         # as_target_processor() context manager clashes with default kwargs.
         labels = processor.tokenizer(normalize_for_ctc(text)).input_ids
         rows.append({"input_values": input_values, "labels": labels})
+        texts.append(text)
     if not rows:
         raise RuntimeError("No loadable training clips after decoding the manifest.")
-    return Dataset.from_list(rows)
+    return Dataset.from_list(rows), texts
 
 
 def _make_collator(processor):  # noqa: ANN001, ANN201
@@ -157,6 +157,8 @@ def run_real_training(
     """The real wav2vec2 CTC ``Trainer`` loop with measured WER and safety rails."""
     from transformers import Trainer, TrainerCallback, Wav2Vec2ForCTC, Wav2Vec2Processor
 
+    from talkteach.obs import experiment as exp
+
     from .base import TrainProgress
 
     os.makedirs(workdir, exist_ok=True)
@@ -169,8 +171,8 @@ def run_real_training(
     emit(TrainProgress(0, plan.epochs, 0.0, None, "Getting the computer ready to learn…"))
 
     processor = Wav2Vec2Processor.from_pretrained(plan.base_checkpoint)
-    dataset = _build_dataset(manifest, processor)
-    split = dataset.train_test_split(test_size=max(1, len(dataset) // 10), seed=plan.seed)
+    dataset, texts = _build_dataset(manifest, processor)
+    split = split_dataset(dataset, texts, plan.seed)
 
     model = Wav2Vec2ForCTC.from_pretrained(
         plan.base_checkpoint,
@@ -193,6 +195,13 @@ def run_real_training(
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
             logs = logs or {}
             loss = logs.get("loss")
+            if loss is not None:
+                exp.log_metrics(
+                    workdir,
+                    step=int(state.global_step or 0),
+                    epoch=float(state.epoch or 0),
+                    loss=float(loss),
+                )
             if loss is not None and guard.should_rollback(float(loss)):
                 control.should_training_stop = True
                 emit(
@@ -223,6 +232,7 @@ def run_real_training(
         def on_evaluate(self, args, state, control, metrics=None, **kw):  # noqa: ANN001
             w = (metrics or {}).get("eval_wer")
             if w is not None:
+                exp.log_metrics(workdir, epoch=float(state.epoch or 0), wer=float(w))
                 ep = int(state.epoch or 0)
                 emit(
                     TrainProgress(
@@ -277,27 +287,20 @@ def run_real_training(
             if cancelled
             else "All done — your computer really got smarter!"
         ),
-        done=not cancelled,
+        done=not cancelled and not guard.tripped,
         failed=guard.tripped,
     )
 
 
 def transcribe(audio_path: str, model_dir: str) -> str:
     """Greedy-decode one clip with a fine-tuned wav2vec2 CTC model in ``model_dir``."""
-    import soundfile as sf
     import torch
     from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
 
     processor = Wav2Vec2Processor.from_pretrained(model_dir)
     model = Wav2Vec2ForCTC.from_pretrained(model_dir)
     model.eval()
-    audio, sr = sf.read(audio_path, dtype="float32", always_2d=False)
-    if getattr(audio, "ndim", 1) == 2:
-        audio = audio.mean(axis=1)
-    if int(sr) != TARGET_SAMPLE_RATE:
-        import librosa
-
-        audio = librosa.resample(audio, orig_sr=int(sr), target_sr=TARGET_SAMPLE_RATE)
+    audio = read_mono_16k(audio_path)
     inputs = processor(audio, sampling_rate=TARGET_SAMPLE_RATE, return_tensors="pt")
     with torch.no_grad():
         logits = model(inputs.input_values).logits

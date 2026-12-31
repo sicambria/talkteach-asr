@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import importlib.util
 import tempfile
+import wave
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-import scipy.io.wavfile
 
 from talkteach import config
 
@@ -139,5 +139,9 @@ class PocketTTSProvider(TTSProvider):
 
         with tempfile.TemporaryDirectory() as td:
             raw = f"{td}/raw.wav"
-            scipy.io.wavfile.write(raw, model.sample_rate, samples)  # type: ignore[attr-defined]
+            with wave.open(raw, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(int(model.sample_rate))  # type: ignore[attr-defined]
+                wf.writeframes(samples.reshape(-1).tobytes())
             normalize_wav(raw, out_path, sample_rate)

@@ -414,7 +414,8 @@ def test_export_formats_lists_real_and_scaffold():
         body = r.json()
         assert body["default"] == "ctranslate2"
         fmts = {f["fmt"]: f for f in body["formats"]}
-        assert fmts["ctranslate2"]["real"] is True  # ctranslate2 installed in CI venv
+        # "real" must mirror what is importable here, in any environment.
+        assert fmts["ctranslate2"]["real"] is (importlib.util.find_spec("ctranslate2") is not None)
         assert fmts["torchscript"]["scaffold"] is True
         assert fmts["torchscript"]["real"] is False
 

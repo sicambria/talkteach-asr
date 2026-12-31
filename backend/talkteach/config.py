@@ -34,5 +34,29 @@ ALLOWED_AUDIO_EXTENSIONS: frozenset[str] = frozenset(
 ALLOWED_AUDIO_CONTENT_PREFIXES: tuple[str, ...] = ("audio/", "video/webm")
 
 
+# --- Who may talk to the local server (D-019) ----------------------------------
+# The server has no login, so without these checks any web page open in the person's
+# browser could read their recordings. Only our own UI origins are allowed: the Tauri
+# webview (its origin differs per OS) and the Vite dev server.
+def _env_set(name: str) -> frozenset[str]:
+    return frozenset(v.strip() for v in os.environ.get(name, "").split(",") if v.strip())
+
+
+ALLOWED_ORIGINS: frozenset[str] = frozenset(
+    {
+        "tauri://localhost",  # macOS, Linux
+        "http://tauri.localhost",  # Windows
+        "https://tauri.localhost",  # Windows with useHttpsScheme
+        "http://localhost:1420",
+        "http://127.0.0.1:1420",
+    }
+) | _env_set("TALKTEACH_ALLOWED_ORIGINS")
+
+# Names this server answers to. Refusing others stops DNS rebinding.
+ALLOWED_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", HOST}) | _env_set(
+    "TALKTEACH_ALLOWED_HOSTS"
+)
+
+
 def ensure_dirs() -> None:
     DEFAULT_PROJECT_DIR.mkdir(parents=True, exist_ok=True)

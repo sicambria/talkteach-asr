@@ -45,6 +45,103 @@ def should_simulate(manifest: list[dict], *, has_train_deps: bool) -> tuple[bool
     return False, ""
 
 
+# --- reading audio -----------------------------------------------------------
+
+
+def read_mono_16k(path: str):  # noqa: ANN201
+    """Read any clip as float32 mono at 16 kHz.
+
+    ``soundfile`` cannot open browser recordings (webm/opus) or m4a, so those go
+    through the ffmpeg decoder. Without this fallback, one such clip would stop a
+    whole training run (INC-003).
+    """
+    import soundfile as sf
+
+    from talkteach.audio.decode import TARGET_SAMPLE_RATE, decode_to_samples
+
+    try:
+        audio, sr = sf.read(path, dtype="float32", always_2d=False)
+    except sf.LibsndfileError:
+        return decode_to_samples(path)[0]
+    if getattr(audio, "ndim", 1) == 2:
+        audio = audio.mean(axis=1)
+    if int(sr) != TARGET_SAMPLE_RATE:
+        import librosa
+
+        audio = librosa.resample(audio, orig_sr=int(sr), target_sr=TARGET_SAMPLE_RATE)
+    return audio
+
+
+def read_clip_or_none(path: str):  # noqa: ANN201
+    """:func:`read_mono_16k`, but an unreadable clip is logged and skipped."""
+    import logging
+
+    try:
+        return read_mono_16k(path)
+    except Exception as exc:  # noqa: BLE001 — one bad clip must not end the run
+        logging.getLogger("talkteach.train").warning("Skipping unreadable clip %s: %s", path, exc)
+        return None
+
+
+# --- held-out split (guardrail Mo3) ------------------------------------------
+
+
+def split_by_sentence(
+    texts: list[str], *, eval_fraction: float = 0.1, seed: int = 42
+) -> tuple[list[int], list[int]] | None:
+    """Indices of a learning/scoring split in which no sentence is on both sides.
+
+    People read the same prompt more than once. A random split then scores the model
+    on sentences it was taught, and "smartness" comes out too high. Returns ``None``
+    when every sentence is already unique (any split is disjoint, so callers keep
+    their existing seeded split) or when there is only one sentence (no disjoint
+    split exists).
+    """
+    import random
+
+    groups: dict[str, list[int]] = {}
+    for i, text in enumerate(texts):
+        groups.setdefault(_normalise(text), []).append(i)
+    if len(groups) == len(texts) or len(groups) < 2:
+        return None
+
+    keys = sorted(groups)
+    random.Random(seed).shuffle(keys)
+    target = max(1, int(len(texts) * eval_fraction))
+    held_out: list[int] = []
+    for key in keys[:-1]:  # always leave at least one sentence to learn from
+        held_out.extend(groups[key])
+        if len(held_out) >= target:
+            break
+    chosen = set(held_out)
+    return [i for i in range(len(texts)) if i not in chosen], sorted(chosen)
+
+
+def split_dataset(dataset, texts: list[str], seed: int):  # noqa: ANN001, ANN201
+    """Split a 🤗 Dataset into ``{"train", "test"}`` without sentence leakage."""
+    import logging
+
+    from talkteach.reliability.guardrails import check_data_leakage
+
+    log = logging.getLogger("talkteach.train")
+    idx = split_by_sentence(texts, seed=seed)
+    if idx is None:
+        if len(texts) > 1 and len({_normalise(t) for t in texts}) == 1:
+            log.warning("Only one distinct sentence: the score cannot be held out fairly.")
+        return dataset.train_test_split(test_size=max(1, len(dataset) // 10), seed=seed)
+    train_idx, test_idx = idx
+    # Speakers are not recorded per clip, so only sentence overlap can be checked.
+    check = check_data_leakage(
+        set(),
+        set(),
+        {_normalise(texts[i]) for i in train_idx},
+        {_normalise(texts[i]) for i in test_idx},
+    )
+    if not check.passed:
+        raise RuntimeError(f"{check.detail}. {check.recommendation}")
+    return {"train": dataset.select(train_idx), "test": dataset.select(test_idx)}
+
+
 # --- measured metrics (#2) ---------------------------------------------------
 
 
