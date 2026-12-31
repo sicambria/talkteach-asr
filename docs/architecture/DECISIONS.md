@@ -682,4 +682,6 @@ Decision: **Option 1.** Benchmark plans set no language, so banked numbers are u
 heuristics did not change; the plan only gained a field.
 
 Consequence: proven end to end with a tiny stand-in for XLS-R. Accuracy with the real base model has
-not been measured yet.
+not been measured yet. The wizard still lists only Whisper's languages, because it has no sentences to
+read aloud in others; the API and command line accept any code. With little data the plan falls back to
+Whisper and leaves the language open, since Whisper rejects codes it does not know.

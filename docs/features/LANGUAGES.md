@@ -18,9 +18,10 @@ Two tiers, chosen automatically by the director (`backend/talkteach/director/`):
    source of truth: `director/language.py::WHISPER_LANG_NAMES`).
 2. **Any other language (via XLS-R).** If your language isn't in Whisper's set,
    the director switches the base model to **wav2vec2 / XLS-R** — a multilingual
-   self-supervised model that fine-tunes well from scratch — so low-resource and
-   even unwritten languages are trainable given enough audio
-   (`director/policy.py`).
+   self-supervised model (`director/policy.py`) — and builds the alphabet from your
+   own transcripts, in any script. This works through the API and the command line
+   (`--language <code>`); the wizard does not offer it yet, because it has no
+   sentences to read aloud in those languages. Accuracy has not been measured.
 3. **"Let it figure out."** Leave the language unset and Whisper detects it at
    draft-transcription time (`probe_language(None)` → `auto_detect`).
 

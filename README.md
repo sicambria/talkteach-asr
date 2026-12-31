@@ -78,8 +78,9 @@ for exactly that reason.
 pick one from the New-Project screen's quick-picks or its searchable box (served
 live from `GET /api/languages`). A language **outside** Whisper's set can
 be taught too: the director switches to **wav2vec2 / XLS-R** and builds the alphabet from
-your own transcripts, in any script. It needs more audio, and accuracy there has not been
-measured yet. Or
+your own transcripts, in any script. For now this works through the API and the command line
+(`--language <code>`), not yet through the wizard; it needs more audio, and accuracy has not been
+measured. Or
 choose **"Let it figure out"** and Whisper auto-detects. Full list + details:
 [`docs/features/LANGUAGES.md`](docs/features/LANGUAGES.md).
 

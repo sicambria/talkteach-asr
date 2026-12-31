@@ -53,8 +53,11 @@
     const ending = session;
     session = null;
     clearInterval(clock);
+    // Still "recording" until the clip is ready: a double press on Stop would otherwise
+    // start a second take, which could be saved with the wrong sentence.
+    const blob = await ending.stop();
     recording = false;
-    dispatch('clip', await ending.stop());
+    dispatch('clip', blob);
   }
 
   onDestroy(() => {

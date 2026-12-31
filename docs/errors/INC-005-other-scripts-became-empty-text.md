@@ -33,4 +33,5 @@ keeps it (D-026). The chosen language is also passed to Whisper.
 ## Automation Follow-Up
 
 - [x] The text and plan checks run in CI on every Python version.
+- [ ] Offer these languages in the wizard, with a way to record without ready-made sentences.
 - [ ] Measure accuracy with the real XLS-R base on a language outside Whisper's set.

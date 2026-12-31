@@ -18,7 +18,8 @@ versions; we'll call them out under **Changed** with a ⚠️.
 - **Carry on with a stopped run**, and `GET /api/project`, `GET /api/clips/{id}/audio`,
   `DELETE /api/clips/{id}` and `POST /api/train/{id}/resume`.
 - **Languages in any script** can be taught outside Whisper's set; the alphabet comes from the person's
-  own transcripts (D-026).
+  own transcripts. Available through the API and command line; the wizard lists Whisper's languages
+  only (D-026).
 - **Tests**: UI unit tests, a browser journey with accessibility checks, coverage floors, and checks
   that keep documentation paths and credits correct (D-024).
 

@@ -30,6 +30,22 @@ def test_plan_carries_the_language_and_survives_being_saved():
     assert plan_from_config({}).language is None  # benchmarks stay as they were
 
 
+@pytest.mark.parametrize(("minutes", "language"), [(5, None), (45, "kab")])
+def test_whisper_never_gets_a_language_it_does_not_know(minutes, language):
+    hw = HardwareProfile(Compute.CPU, None, 0, 8, 4, 50)
+    data = DataProfile(total_minutes=minutes, good_minutes=minutes, clip_count=100)
+    assert build_plan(hw, data, probe_language("kab")).language == language
+
+
+@pytest.mark.skipif(not HAS_ML, reason="needs the [ml] extra")
+def test_every_language_on_offer_is_one_whisper_accepts():
+    from transformers.models.whisper.tokenization_whisper import LANGUAGES
+
+    from talkteach.director.language import WHISPER_LANGS
+
+    assert set(LANGUAGES) >= WHISPER_LANGS
+
+
 def test_whisper_is_told_the_language(monkeypatch, tmp_path):
     from talkteach.engines import _whisper_train as wt
     from talkteach.engines import whisper_lora as wl

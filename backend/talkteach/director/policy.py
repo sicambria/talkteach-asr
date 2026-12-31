@@ -225,7 +225,12 @@ def build_plan(hw: HardwareProfile, data: DataProfile, lang: LanguageProfile) ->
     )
 
     return TrainingPlan(
-        language=lang.code,
+        # Whisper rejects a code it doesn't know, so there it works the language out itself.
+        language=(
+            lang.code
+            if lang.is_whisper_supported or engine is not EngineKind.WHISPER_LORA
+            else None
+        ),
         engine=engine,
         base_checkpoint=base,
         compute=hw.compute,

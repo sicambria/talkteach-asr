@@ -288,6 +288,25 @@ describe('Record', () => {
     expect(events.next).toHaveBeenCalled();
   });
 
+  it('a double press on Stop does not start a second recording', async () => {
+    let finish;
+    const stop = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    recorder.startRecording.mockResolvedValue({ stop, cancel: vi.fn() });
+    const { calls } = serve({
+      'POST /api/clips/analyze': good,
+      'POST /api/clips/3/transcript': {},
+    });
+    render(Record);
+    await screen.findByText('First sentence.');
+    await press('Start recording');
+    await user.dblClick(await screen.findByRole('button', { name: 'Stop recording' }));
+    finish(new Blob(['x']));
+    expect(await screen.findByText('Great recording!')).toBeVisible();
+    expect(recorder.startRecording).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(bodyOf(calls, 'POST /api/clips/3/transcript')).toEqual([{ text: 'First sentence.' }]);
+  });
+
   it('explains a blocked microphone', async () => {
     recorder.startRecording.mockRejectedValue({ name: 'NotAllowedError' });
     serve();
