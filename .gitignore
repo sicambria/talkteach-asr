@@ -39,7 +39,7 @@ piper_voices/
 .claude/settings.local.json
 
 # Secrets & signing material — NEVER commit. These live ONLY in GitHub Actions
-# encrypted secrets (see project/docs/RELEASING.md). The patterns below are a
+# encrypted secrets (see docs/features/RELEASING.md). The patterns below are a
 # safety net; the `detect-private-key` pre-commit hook is the second line.
 .env
 .env.*
@@ -61,3 +61,11 @@ secrets/
 .prepush-logs/
 .harness/state/
 .worktrees/
+
+# Test output and extra local Python environments
+.venv-*/
+ui/coverage/
+ui/test-results/
+ui/playwright-report/
+.coverage
+coverage.xml

@@ -1,282 +1,256 @@
 <script>
-  // Screen 0 — "What should we teach?"
-  // Name the project, pick a language (or let the computer figure it out),
-  // then start. jargon-free everywhere.
+  // Screen 0: name the project and pick a language, or carry on with an earlier one.
   import { createEventDispatcher, onMount } from 'svelte';
-  import { createProject, getLanguages, importData } from '../lib/api.js';
-  import { project, advancedMode } from '../lib/store.js';
+  import { createProject, currentProject, getLanguages, importData } from '../lib/api.js';
+  import { project } from '../lib/store.js';
   import { t } from '../lib/i18n.js';
   import { focusOnMount } from '../lib/a11y.js';
   import Mascot from '../components/Mascot.svelte';
 
   const dispatch = createEventDispatcher();
 
-  // A short, friendly list of common languages with flags.
-  const LANGUAGES = [
-    { code: 'en', flag: '🇬🇧', label: 'English' },
-    { code: 'es', flag: '🇪🇸', label: 'Spanish' },
-    { code: 'fr', flag: '🇫🇷', label: 'French' },
-    { code: 'de', flag: '🇩🇪', label: 'German' },
-    { code: 'hu', flag: '🇭🇺', label: 'Hungarian' },
-    { code: 'it', flag: '🇮🇹', label: 'Italian' },
-    { code: 'ro', flag: '🇷🇴', label: 'Romanian' },
+  // Common languages, in their own words. No flags: a flag is a country, not a language.
+  const QUICK = [
+    { code: 'en', label: 'English' },
+    { code: 'es', label: 'Español' },
+    { code: 'fr', label: 'Français' },
+    { code: 'de', label: 'Deutsch' },
+    { code: 'hu', label: 'Magyar' },
+    { code: 'it', label: 'Italiano' },
+    { code: 'ro', label: 'Română' },
   ];
 
   let name = '';
   let languageCode = 'en';
-  let letItFigureOut = false; // when true we send null
+  let detect = false; // "let it figure out": we send null
   let busy = false;
-  let errorMsg = '';
-
-  // Import an existing folder of recordings instead of recording from scratch (#47).
   let importing = false;
-  let importMsg = '';
+  let errorMsg = '';
+  let importNote = '';
+  let importIssues = [];
+  let earlier = null; // a project that already has recordings
+  let fileInput;
 
-  async function importFolder(e) {
-    const files = e.target.files;
-    if (!files || !files.length) return;
-    errorMsg = '';
-    importMsg = '';
-    if (!name.trim()) name = 'Imported project';
-    importing = true;
-    try {
-      const code = letItFigureOut ? null : languageCode;
-      const res = await createProject(name.trim(), code);
-      project.set({ project_id: res.project_id, name: name.trim(), language_code: code });
-      const imp = await importData(files);
-      const skipped = imp.issues && imp.issues.length ? ` (${imp.issues.length} skipped)` : '';
-      importMsg = `Imported ${imp.imported} clip${imp.imported === 1 ? '' : 's'}${skipped}.`;
-      if (imp.imported > 0) dispatch('done');
-    } catch (err) {
-      errorMsg = err.message || "I couldn't import that folder.";
-    } finally {
-      importing = false;
-    }
-  }
+  let languages = []; // [{ code, name }]: every supported language
+  let query = '';
+  let unknown = false;
 
-  // The full ~99-language set (Whisper) loaded from the backend, so the picker
-  // isn't limited to the friendly quick-list above. Languages outside this set
-  // are still trainable (the director switches to wav2vec2/XLS-R).
-  let allLanguages = []; // [{ code, name }]
-  let langQuery = ''; // text typed into the search box
-
-  onMount(async () => {
-    try {
-      const res = await getLanguages();
-      allLanguages = res.languages || [];
-    } catch {
-      /* offline / browser preview: the quick-picks below still work */
-    }
+  onMount(() => {
+    // Both are extras: the form works without them.
+    getLanguages().then(
+      (r) => (languages = r.languages),
+      () => {}
+    );
+    currentProject().then(
+      (p) => {
+        if (p.clip_count > 0) {
+          earlier = p;
+          name ||= p.name;
+          detect = p.language_code === null;
+          languageCode = p.language_code ?? languageCode;
+        }
+      },
+      () => {}
+    );
   });
 
-  // Friendly name for the currently-selected code (falls back to the code).
   $: selectedName =
-    allLanguages.find((l) => l.code === languageCode)?.name ||
-    LANGUAGES.find((l) => l.code === languageCode)?.label ||
+    languages.find((l) => l.code === languageCode)?.name ??
+    QUICK.find((l) => l.code === languageCode)?.label ??
     languageCode;
 
-  // Resolve a typed "Name (code)" / name / code from the search box into a code.
-  function applyQuery() {
-    const q = langQuery.trim().toLowerCase();
-    if (!q) return;
-    const m = allLanguages.find(
-      (l) =>
-        `${l.name} (${l.code})`.toLowerCase() === q ||
-        l.name.toLowerCase() === q ||
-        l.code.toLowerCase() === q
+  function applyQuery(final = false) {
+    const q = query.trim().toLowerCase();
+    const hit = languages.find((l) =>
+      [`${l.name} (${l.code})`, l.name, l.code].some((s) => s.toLowerCase() === q)
     );
-    if (m) languageCode = m.code;
+    if (hit) languageCode = hit.code;
+    unknown = final && q !== '' && !hit;
   }
 
-  $: canStart = name.trim().length > 0 && !busy;
+  async function create(title) {
+    const language_code = detect ? null : languageCode;
+    const { project_id } = await createProject(title, language_code);
+    project.set({ project_id, name: title, language_code });
+  }
 
   async function start() {
     errorMsg = '';
     busy = true;
     try {
-      const code = letItFigureOut ? null : languageCode;
-      const res = await createProject(name.trim(), code);
-      project.set({
-        project_id: res.project_id,
-        name: name.trim(),
-        language_code: code,
-      });
+      await create(name.trim());
       dispatch('done');
     } catch (e) {
-      errorMsg = e.message || $t('newproject.error');
+      errorMsg = e.message;
     } finally {
       busy = false;
     }
   }
+
+  function carryOn() {
+    const { project_id, name: title, language_code } = earlier;
+    project.set({ project_id, name: title, language_code });
+    dispatch('continue');
+  }
+
+  async function importFolder(e) {
+    const files = [...e.target.files];
+    e.target.value = ''; // the same folder can be picked again
+    if (!files.length) return;
+    errorMsg = importNote = '';
+    importIssues = [];
+    importing = true;
+    try {
+      name = name.trim() || $t('newproject.imported_name');
+      await create(name);
+      const { imported, issues } = await importData(files);
+      importIssues = issues;
+      if (imported > 0 && !issues.length) return dispatch('done');
+      // Something was left out: stay here so the person can read what and why.
+      importNote = $t(issues.length ? 'newproject.imported_some' : 'newproject.imported', {
+        n: imported,
+        skipped: issues.length,
+      });
+    } catch (err) {
+      errorMsg = err.message;
+    } finally {
+      importing = false;
+    }
+  }
+
+  $: canStart = name.trim().length > 0 && !busy && !importing;
 </script>
 
 <section class="screen">
-  <Mascot mood="wave" size={110} />
-  <h1 tabindex="-1" use:focusOnMount>{$t('newproject.title')}</h1>
-  <p>{$t('newproject.subtitle')}</p>
+  <Mascot mood="wave" />
 
-  <div class="card stack">
-    <input
-      type="text"
-      placeholder={$t('newproject.name_placeholder')}
-      bind:value={name}
-      on:keydown={(e) => e.key === 'Enter' && canStart && start()}
-      aria-label={$t('newproject.name_label')}
-    />
+  {#if earlier}
+    <h1 tabindex="-1" use:focusOnMount>{$t('newproject.welcome_back')}</h1>
+    <p>{$t('newproject.earlier', { name: earlier.name, n: earlier.clip_count })}</p>
+    <button class="big" on:click={carryOn}>
+      {$t('newproject.continue', { name: earlier.name })}
+    </button>
+    <h2 class="again">{$t('newproject.or_new')}</h2>
+    <p class="hint">{$t('newproject.keeps', { n: earlier.clip_count })}</p>
+  {:else}
+    <h1 tabindex="-1" use:focusOnMount>{$t('newproject.title')}</h1>
+    <p>{$t('newproject.subtitle')}</p>
+  {/if}
 
-    <label class="figure-out">
-      <input type="checkbox" bind:checked={letItFigureOut} />
+  <form class="card stack" on:submit|preventDefault={() => canStart && start()}>
+    <label class="field">
+      {$t('newproject.name_label')}
+      <input
+        type="text"
+        maxlength="80"
+        placeholder={$t('newproject.name_placeholder')}
+        bind:value={name}
+      />
+    </label>
+
+    <label class="check">
+      <input type="checkbox" bind:checked={detect} />
       {$t('newproject.figure_out')}
     </label>
 
-    {#if !letItFigureOut}
-      <div class="row langs" role="group" aria-label={$t('newproject.pick_language')}>
-        {#each LANGUAGES as lang}
+    {#if !detect}
+      <div class="row" role="group" aria-label={$t('newproject.pick_language')}>
+        {#each QUICK as lang (lang.code)}
           <button
-            class="lang"
-            class:picked={languageCode === lang.code}
+            type="button"
+            class="ghost small lang"
+            lang={lang.code}
+            aria-pressed={languageCode === lang.code}
             on:click={() => {
               languageCode = lang.code;
-              langQuery = '';
+              query = '';
+              unknown = false;
             }}
-            type="button"
           >
-            <span class="flag">{lang.flag}</span>
-            <span>{lang.label}</span>
+            {lang.label}
           </button>
         {/each}
       </div>
 
-      {#if allLanguages.length}
-        <label class="more-langs">
-          <span>{$t('newproject.search_more')}</span>
+      {#if languages.length}
+        <label class="field">
+          {$t('newproject.search_more')}
           <input
+            type="text"
             list="all-languages"
-            bind:value={langQuery}
-            on:change={applyQuery}
-            on:input={applyQuery}
+            bind:value={query}
+            on:input={() => applyQuery()}
+            on:change={() => applyQuery(true)}
             placeholder={$t('newproject.search_placeholder')}
-            aria-label={$t('newproject.search_label')}
           />
-          <datalist id="all-languages">
-            {#each allLanguages as l}
-              <option value={`${l.name} (${l.code})`}></option>
-            {/each}
-          </datalist>
         </label>
-        <p class="chosen">{$t('newproject.teaching_in')} <strong>{selectedName}</strong></p>
+        <datalist id="all-languages">
+          {#each languages as l (l.code)}<option value={`${l.name} (${l.code})`}></option>{/each}
+        </datalist>
+        {#if unknown}<p class="error" role="alert">{$t('newproject.search_none')}</p>{/if}
       {/if}
+      <p class="hint" aria-live="polite">
+        {$t('newproject.teaching_in')} <strong>{selectedName}</strong>
+      </p>
+    {/if}
+
+    {#if errorMsg}<p class="error" role="alert">{errorMsg}</p>{/if}
+
+    <button class="big" class:secondary={earlier} disabled={!canStart}>
+      {busy ? $t('newproject.starting') : $t('newproject.go')}
+    </button>
+  </form>
+
+  <input
+    bind:this={fileInput}
+    type="file"
+    webkitdirectory
+    multiple
+    hidden
+    data-testid="folder"
+    on:change={importFolder}
+  />
+  <button class="ghost small" disabled={importing || busy} on:click={() => fileInput.click()}>
+    {importing ? $t('newproject.importing') : $t('newproject.import')}
+  </button>
+  <div role="status">
+    {#if importNote}
+      <p>{importNote}</p>
+      <ul class="issues">
+        {#each importIssues as issue, i (i)}<li>{issue}</li>{/each}
+      </ul>
     {/if}
   </div>
-
-  {#if errorMsg}
-    <p class="error">{errorMsg}</p>
-  {/if}
-
-  <button class="big" disabled={!canStart} on:click={start}>
-    {busy ? $t('newproject.starting') : $t('newproject.go')}
-  </button>
-
-  <label class="import-alt">
-    <input
-      type="file"
-      webkitdirectory
-      directory
-      multiple
-      on:change={importFolder}
-      disabled={importing}
-      hidden
-    />
-    <span class="ghost-link"
-      >{importing ? $t('newproject.importing') : $t('newproject.import')}</span
-    >
-  </label>
-  {#if importMsg}
-    <p class="chosen" aria-live="polite">{importMsg}</p>
-  {/if}
-
-  {#if $advancedMode}
-    <div class="advanced">
-      <h3>Advanced</h3>
-      POST /api/project {JSON.stringify({
-        name: name.trim(),
-        language_code: letItFigureOut ? null : languageCode,
-      })}
-    </div>
-  {/if}
 </section>
 
 <style>
-  .figure-out {
-    font-size: 1.1rem;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--tt-ink-soft);
+  .again {
+    margin-top: 32px;
   }
 
-  .figure-out input {
-    width: 26px;
-    height: 26px;
-  }
-
-  .langs {
-    margin-top: 8px;
-  }
-
-  .more-langs {
+  .field {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin-top: 10px;
-    font-size: 1rem;
-    color: var(--tt-ink-soft);
+    width: 100%;
+    max-width: 480px;
+    text-align: left;
+    font-weight: 700;
   }
 
-  .chosen {
-    margin-top: 4px;
-    font-size: 1.05rem;
-    color: var(--tt-ink-soft);
-  }
-
-  .lang {
-    background: #f1f2f6;
-    color: var(--tt-ink);
-    box-shadow: none;
-    border: 3px solid transparent;
+  .check {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 4px;
-    font-size: 1rem;
-    padding: 12px 16px;
-    min-height: 80px;
+    gap: 10px;
   }
 
-  .lang .flag {
-    font-size: 2rem;
-  }
-
-  .lang.picked {
-    border-color: var(--tt-primary);
+  .lang[aria-pressed='true'] {
     background: var(--tt-sun);
+    color: var(--tt-on-fill);
+    border-color: var(--tt-on-fill);
   }
 
-  .import-alt {
-    display: inline-block;
-    margin-top: 12px;
-    cursor: pointer;
-  }
-
-  .ghost-link {
-    color: var(--tt-ink-soft);
-    font-weight: 700;
-    text-decoration: underline;
-    font-size: 1rem;
-  }
-
-  .error {
-    color: var(--tt-oops);
-    font-weight: 700;
+  .issues {
+    text-align: left;
   }
 </style>

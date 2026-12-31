@@ -31,7 +31,7 @@ from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import __version__, config
 from .audio.quality import ClipQuality, analyze_samples
@@ -327,8 +327,8 @@ class BenchmarkIn(BaseModel):
     engines: list[dict] = []
     languages: list[str] = []  # languages to cover; empty → the project/`language`
     language: str | None = None
-    train_clips: int | None = None
-    eval_clips: int | None = None
+    train_clips: int | None = Field(default=None, ge=1, le=50)
+    eval_clips: int | None = Field(default=None, ge=1, le=50)
     name: str = "arena"
 
 

@@ -78,6 +78,15 @@ function matchBracket(s, open) {
   return -1;
 }
 
+/** Does blanked `code` call a matcher on an expectation: `expect(…).toX(`, `.not.toX(`, `.rejects.toX(`? */
+function hasExpectMatcher(code) {
+  for (const m of code.matchAll(/\bexpect\s*(?:\.\s*(?:soft|poll)\s*)?\(/g)) {
+    const end = matchBracket(code, m.index + m[0].length - 1);
+    if (end !== -1 && /^\s*(?:\.\s*(?:not|resolves|rejects)\s*)*\.\s*to[A-Z]\w*\s*\(/.test(code.slice(end + 1))) return true;
+  }
+  return false;
+}
+
 /** 1-based line number of index `pos`. */
 function lineAt(src, pos) {
   let line = 1;
@@ -160,7 +169,9 @@ export function detectGaming(source, filename = '<source>') {
     const isSkip = /\.\s*skip\b/.test(m[0]) || /\bskip\s*:\s*true\b/.test(args) || /\bt\s*\.\s*skip\s*\(/.test(bodyText);
     if (isSkip) continue;
     const nested = /\b(?:test|it)\s*(?:\.\s*\w+)?\s*\(/.test(bodyText); // suite/parent — subtests scored on their own
-    const hasAssert = /\bassert\b|\bt\s*\.\s*assert\b/.test(bodyText);
+    // node:assert, or Vitest/Playwright `expect(…)` that ends in a matcher call. A bare
+    // `expect(x)` checks nothing, so it does not count.
+    const hasAssert = /\bassert\b|\bt\s*\.\s*assert\b/.test(bodyText) || hasExpectMatcher(bodyText);
 
     if (braceMatch && bodyText.trim() === '') {
       add(line, 'empty-body', 'test has an empty body — it asserts nothing');
@@ -177,6 +188,13 @@ export function detectGaming(source, filename = '<source>') {
     if (m[1].trim() === m[2].trim()) {
       add(lineAt(source, m.index), 'tautology', `tautological assert (${m[1].trim()} === itself) — asserts nothing`);
     }
+  }
+
+  for (const m of code.matchAll(/\bexpect\s*\(\s*(true|false|null|undefined|\d+)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)/g)) {
+    add(lineAt(source, m.index), 'tautology', `tautological expect (${m[1]} is ${m[1]}) — asserts nothing`);
+  }
+  for (const m of code.matchAll(/\bexpect\s*\(\s*(?:true|[1-9]\d*)\s*\)\s*\.\s*(?:toBeTruthy|toBeDefined)\s*\(/g)) {
+    add(lineAt(source, m.index), 'tautology', 'tautological expect (always true) — asserts nothing');
   }
 
   // Dedupe identical (line, rule, message); sort by line.

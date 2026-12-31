@@ -1,322 +1,236 @@
 <script>
-  // Screen 4 — Try it!
-  // Record into the mic, send it to the trained model, and show what it heard.
-  // Then: Save, "Use on my computer" (export), or "Make it better" (go back).
-  // jargon-free.
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { transcribe, exportModel, exportFormats } from '../lib/api.js';
-  import { currentRun, advancedMode } from '../lib/store.js';
+  // Screen 4: say something, see what the taught model hears, and take it with you.
+  import { createEventDispatcher, onMount } from 'svelte';
+  import { exportFormats, exportModel, listRuns, transcribe } from '../lib/api.js';
+  import { advancedMode, currentRun } from '../lib/store.js';
+  import { download } from '../lib/download.js';
   import { t } from '../lib/i18n.js';
   import { focusOnMount } from '../lib/a11y.js';
   import Mascot from '../components/Mascot.svelte';
+  import MicButton from '../components/MicButton.svelte';
 
   const dispatch = createEventDispatcher();
+  const MIME = { srt: 'application/x-subrip', vtt: 'text/vtt', txt: 'text/plain' };
 
-  let recording = false;
-  let mediaRecorder = null;
-  let chunks = [];
-  let heardText = '';
-  let busy = false;
-  let micError = '';
-  let exportNote = '';
-  let saved = false;
+  let runId = null; // the newest finished run
+  let result = null; // the last transcription
+  let thinking = false;
+  let errorMsg = '';
+  let copied = false;
 
-  // Captions (#48): the transcribe response carries ready-to-save SRT/VTT strings
-  // and per-utterance segments; .txt is the plain text. Easy mode gets one "Save
-  // captions" (.srt) button; Advanced gets a format picker.
-  let captions = { srt: '', vtt: '', txt: '' };
-  let capFmt = 'srt';
-  let capSaved = false;
+  let exporting = false;
+  let exported = null;
+  let exportError = '';
 
-  // Export format picker (#57). Easy keeps the one-tap ctranslate2 default; Advanced
-  // shows every target with a real-vs-scaffold hint.
+  // Advanced
   let formats = [];
-  let exportFmt = 'ctranslate2';
-
-  // Advanced decode controls (#50). Left at defaults → transcribe behaves as before.
-  let decodeBeam = 5;
-  let decodeHotwords = '';
-  let decodeTemp = '';
-
-  function decodeOptions() {
-    const o = {};
-    if (Number(decodeBeam) !== 5) o.beam_size = Number(decodeBeam);
-    if (decodeHotwords.trim()) o.hotwords = decodeHotwords.trim();
-    if (decodeTemp !== '' && decodeTemp != null) o.temperature = Number(decodeTemp);
-    return Object.keys(o).length ? o : null;
-  }
+  let exportFmt = 'ctranslate2'; // the offline default (D-006)
+  let capFmt = 'srt';
+  let beam = 5;
+  let hotwords = '';
+  let temperature = null;
 
   onMount(async () => {
-    try {
-      const res = await exportFormats();
-      formats = res.formats || [];
-      exportFmt = res.default || 'ctranslate2';
-    } catch {
-      // Picker just falls back to the single default button if this fails.
+    exportFormats().then(
+      (r) => (formats = r.formats),
+      () => {}
+    );
+    if ($currentRun?.done) {
+      runId = $currentRun.run_id;
+      return;
     }
+    await listRuns().then(
+      ({ runs }) => (runId = runs.filter((r) => r.status === 'done').at(-1)?.id ?? null),
+      () => {}
+    );
   });
 
-  onDestroy(() => {
-    if (mediaRecorder && recording) mediaRecorder.stop();
-  });
-
-  async function startRecording() {
-    micError = '';
-    heardText = '';
+  async function onClip({ detail: blob }) {
+    errorMsg = '';
+    thinking = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      chunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-      mediaRecorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: 'audio/webm' });
-        await sendForText(blob);
-      };
-      mediaRecorder.start();
-      recording = true;
-    } catch {
-      micError = "I couldn't use the microphone. Please allow microphone access.";
-    }
-  }
-
-  function stopRecording() {
-    if (mediaRecorder && recording) {
-      mediaRecorder.stop();
-      recording = false;
-    }
-  }
-
-  function toggleRecording() {
-    recording ? stopRecording() : startRecording();
-  }
-
-  async function sendForText(blob) {
-    busy = true;
-    capSaved = false;
-    try {
-      const res = await transcribe(blob, $advancedMode ? decodeOptions() : null);
-      heardText = res.text || '';
-      captions = { srt: res.srt || '', vtt: res.vtt || '', txt: res.text || '' };
+      const options = { run_id: runId };
+      if ($advancedMode) Object.assign(options, { beam_size: beam, hotwords, temperature });
+      const r = await transcribe(blob, options);
+      if (r.available) result = r;
+      else errorMsg = r.message;
     } catch (e) {
-      micError = e.message || "I couldn't understand that one.";
+      errorMsg = e.message;
     } finally {
-      busy = false;
+      thinking = false;
     }
   }
 
-  function downloadCaptions() {
-    const body = captions[capFmt] || '';
-    if (!body) return;
-    const mime = capFmt === 'vtt' ? 'text/vtt' : 'text/plain';
-    const blob = new Blob([body], { type: `${mime};charset=utf-8` });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `captions.${capFmt}`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    capSaved = true;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(result.text);
+      copied = true;
+    } catch {
+      /* no clipboard permission: the text on screen can still be selected */
+    }
   }
 
-  function save() {
-    // "Try it" results are shown live and on purpose are not stored anywhere —
-    // there's no server-side persistence for them, so this is a local-only
-    // acknowledgement that the user saw the result.
-    saved = true;
+  function saveCaptions() {
+    const fmt = $advancedMode ? capFmt : 'srt';
+    const body = fmt === 'txt' ? result.text : result[fmt];
+    download(new Blob([body], { type: `${MIME[fmt]};charset=utf-8` }), `captions.${fmt}`);
   }
 
   async function useOnMyComputer() {
-    exportNote = '';
-    const run = $currentRun;
-    if (!run?.run_id) {
-      exportNote = $t('try.teach_first');
-      return;
-    }
-    busy = true;
+    exported = null;
+    exportError = '';
+    exporting = true;
     try {
-      // Easy mode uses the CTranslate2 int8 offline default (DECISIONS.md D-006);
-      // Advanced mode can pick another target via the format select.
-      const fmt = $advancedMode ? exportFmt : 'ctranslate2';
-      const res = await exportModel(run.run_id, fmt);
-      exportNote = res.notes ? res.notes : `Saved as ${res.format} at ${res.path}`;
+      exported = await exportModel(runId, $advancedMode ? exportFmt : 'ctranslate2');
     } catch (e) {
-      exportNote = e.message || "I couldn't get it ready for your computer.";
+      exportError = e.message;
     } finally {
-      busy = false;
+      exporting = false;
     }
   }
+
+  const formatNote = (f) =>
+    f.scaffold ? ` ${$t('adv.scaffold')}` : f.real ? '' : ` ${$t('adv.not_here')}`;
 </script>
 
 <section class="screen">
-  <Mascot mood="cheer" size={100} />
+  <Mascot mood={thinking ? 'think' : 'cheer'} />
   <h1 tabindex="-1" use:focusOnMount>{$t('try.title')}</h1>
   <p>{$t('try.subtitle')}</p>
 
-  <div class="stack">
-    <button
-      class="mic"
-      class:recording
-      on:click={toggleRecording}
-      aria-pressed={recording}
-      aria-label={recording ? $t('record.stop_recording') : $t('record.start_recording')}
-    >
-      {recording ? '⏹' : '🎤'}
-    </button>
-    <span aria-live="polite">{recording ? $t('record.listening') : $t('record.press_to_talk')}</span
-    >
+  <MicButton
+    disabled={thinking}
+    on:start={() => {
+      result = null;
+      errorMsg = '';
+      copied = false;
+    }}
+    on:clip={onClip}
+  />
+
+  <div role="status">
+    {#if thinking}
+      <p>{$t('try.thinking')}</p>
+    {:else if result}
+      <div class="card">
+        {#if result.text}
+          <h2>{$t('try.heard')}</h2>
+          <p class="heard">{result.text}</p>
+        {:else}
+          <p>{$t('try.heard_nothing')}</p>
+        {/if}
+        <p class="hint">
+          {result.model.kind === 'trained' ? $t('try.with_yours') : $t('try.with_base')}
+        </p>
+      </div>
+    {/if}
   </div>
-
-  {#if busy}
-    <p aria-live="polite">{$t('try.thinking')}</p>
-  {/if}
-
-  {#if heardText}
-    <div class="card heard">
-      <h2>{$t('try.heard')}</h2>
-      <p class="big-text" aria-live="polite">{heardText}</p>
-      {#if captions.srt}
-        <button class="ghost caps" on:click={downloadCaptions}>
-          {capSaved ? $t('try.captions_saved') : $t('try.save_captions')}
-        </button>
-      {/if}
+  {#if result?.text}
+    <div class="row">
+      <button class="ghost small" on:click={copy}>
+        {copied ? $t('try.copied') : $t('try.copy')}
+      </button>
+      <button class="ghost small" on:click={saveCaptions}>{$t('try.save_captions')}</button>
     </div>
   {/if}
+  {#if errorMsg}<p class="error" role="alert">{errorMsg}</p>{/if}
 
-  {#if micError}
-    <p class="error">{micError}</p>
-  {/if}
-
-  <div class="row">
-    <button class="secondary" on:click={save}>
-      {saved ? $t('common.saved') : $t('try.save')}
+  <div class="row actions">
+    <button disabled={exporting || runId === null} on:click={useOnMyComputer}>
+      {exporting ? $t('try.preparing') : $t('try.use')}
     </button>
-    <button on:click={useOnMyComputer} disabled={busy}> {$t('try.use')} </button>
-    <button class="ghost" on:click={() => dispatch('again')}> {$t('try.make_better')} </button>
+    <button class="ghost" on:click={() => dispatch('again')}>{$t('try.make_better')}</button>
   </div>
-
-  {#if exportNote}
-    <p class="note">{exportNote}</p>
+  {#if runId === null}
+    <p class="hint">{$t('try.teach_first')}</p>
   {/if}
+
+  <div role="status">
+    {#if exported}
+      <div class="notice" class:good={exported.real}>
+        <p>{exported.real ? $t('try.exported') : $t('try.export_dry')}</p>
+        {#if exported.real}<code>{exported.path}</code>{/if}
+      </div>
+    {/if}
+  </div>
+  {#if exportError}<p class="error" role="alert">{exportError}</p>{/if}
 
   {#if $advancedMode}
     <div class="advanced">
-      <h3>Advanced</h3>
-
-      <label class="adv-field">
-        <span>Export format</span>
+      <h3>{$t('app.advanced')}</h3>
+      <label>
+        {$t('adv.export_format')}
         <select bind:value={exportFmt}>
-          {#each formats as f}
-            <option value={f.fmt}>{f.label}{f.scaffold ? ' — scaffold' : ''}</option>
-          {/each}
+          {#each formats as f (f.fmt)}<option value={f.fmt}>{f.label}{formatNote(f)}</option>{/each}
         </select>
       </label>
-      {#if formats.find((f) => f.fmt === exportFmt && f.scaffold)}
-        <p class="adv-hint">
-          This target is a documented dry-run scaffold, not a runnable export yet.
-        </p>
-      {/if}
-
-      {#if captions.srt}
-        <label class="adv-field">
-          <span>Caption format</span>
-          <select bind:value={capFmt}>
-            <option value="srt">SubRip (.srt)</option>
-            <option value="vtt">WebVTT (.vtt)</option>
-            <option value="txt">Plain text (.txt)</option>
-          </select>
-        </label>
-      {/if}
-
-      <p class="adv-sub">Decode controls (used next time you record)</p>
-      <label class="adv-field">
-        <span>Beam size</span>
-        <input type="number" min="1" max="10" bind:value={decodeBeam} />
+      <label>
+        {$t('adv.caption_format')}
+        <select bind:value={capFmt}>
+          <option value="srt">SubRip (.srt)</option>
+          <option value="vtt">WebVTT (.vtt)</option>
+          <option value="txt">Text (.txt)</option>
+        </select>
       </label>
-      <label class="adv-field">
-        <span>Hotwords</span>
-        <input
-          type="text"
-          placeholder="words to favour, space-separated"
-          bind:value={decodeHotwords}
-        />
+
+      <h3>{$t('adv.decode')}</h3>
+      <label>
+        {$t('adv.beam')}
+        <input type="number" min="1" max="10" bind:value={beam} />
       </label>
-      <label class="adv-field">
-        <span>Temperature</span>
+      <label>
+        {$t('adv.hotwords')}
+        <input type="text" placeholder={$t('adv.hotwords_hint')} bind:value={hotwords} />
+      </label>
+      <p>{$t('adv.hotwords_note')}</p>
+      <label>
+        {$t('adv.temperature')}
         <input
           type="number"
           min="0"
           max="1"
           step="0.1"
-          placeholder="auto"
-          bind:value={decodeTemp}
+          placeholder={$t('adv.auto')}
+          bind:value={temperature}
         />
       </label>
-
-      <p class="adv-meta">run: {JSON.stringify($currentRun)}</p>
+      {#if exported}<p>{exported.notes}</p>{/if}
+      <p>run: {runId ?? '—'}</p>
     </div>
   {/if}
 </section>
 
 <style>
-  .big-text {
-    font-size: 1.8rem;
-    font-weight: 700;
+  .heard {
+    font-size: 1.6rem;
+    font-weight: 800;
     color: var(--tt-ink);
+    overflow-wrap: anywhere;
   }
 
-  .note {
-    color: var(--tt-accent-dark);
-    font-weight: 700;
+  .actions {
+    margin-top: 28px;
   }
 
-  .error {
-    color: var(--tt-oops);
-    font-weight: 700;
+  .notice.good {
+    background: var(--tt-tint-good);
   }
 
-  .caps {
-    margin-top: 10px;
-    font-size: 0.95rem;
+  code {
+    overflow-wrap: anywhere;
   }
 
-  .adv-field {
+  .advanced label {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
     justify-content: space-between;
+    gap: 6px 12px;
     margin: 8px 0;
   }
 
-  .adv-field span {
-    font-weight: 700;
-  }
-
-  .adv-field input {
-    flex: 1;
-    max-width: 60%;
-  }
-
-  .adv-sub {
-    font-weight: 700;
-    margin: 12px 0 2px;
-  }
-
-  .adv-field select {
-    flex: 1;
-    max-width: 60%;
-  }
-
-  .adv-hint {
-    font-size: 0.85rem;
-    color: var(--tt-ink-soft);
-    margin: 0 0 8px;
-  }
-
-  .adv-meta {
-    font-size: 0.8rem;
-    color: var(--tt-ink-soft);
-    word-break: break-all;
+  .advanced select,
+  .advanced input {
+    max-width: 320px;
   }
 </style>

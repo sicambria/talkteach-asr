@@ -20,6 +20,6 @@ export default [
     },
   },
   {
-    ignores: ['dist/', 'node_modules/', 'src/lib/credits.json'],
+    ignores: ['dist/', 'coverage/', 'test-results/', 'playwright-report/', 'src/lib/credits.json'],
   },
 ];

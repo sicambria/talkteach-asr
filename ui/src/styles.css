@@ -1,27 +1,81 @@
-/* TalkTeach — friendly, easy-mode styling.
-   Big rounded buttons, high contrast, large fonts, cheerful accents.
-   jargon-free: nothing here ever shows technical words in easy mode. */
+/* TalkTeach: warm, friendly, readable.
+   Every colour is a token, in a light and a dark set. Components never use raw hex
+   values. tests/contrast.test.js checks each text/background pair against WCAG AA, so
+   add new pairs there. Bright fills always carry dark text (white on them fails AA). */
 
 :root {
-  /* Cheerful, high-contrast palette. */
+  color-scheme: light;
+
+  /* Surfaces */
   --tt-bg: #fef6e4;
   --tt-surface: #ffffff;
+  --tt-surface-2: #f1f2f6;
+  --tt-line: #767f91; /* control borders: 3:1 against surfaces */
+  --tt-line-soft: #e3e6ee; /* decorative dividers only */
+
+  /* Text */
   --tt-ink: #1d2433;
   --tt-ink-soft: #4a5365;
+  --tt-text-primary: #ad3a12;
+  --tt-text-good: #17714a;
+  --tt-text-bad: #b8223a;
 
-  --tt-primary: #ff7b54; /* warm orange — the "go" colour */
-  --tt-primary-dark: #e85d35;
-  --tt-accent: #4cc9b0; /* teal — secondary actions */
-  --tt-accent-dark: #2fa791;
-  --tt-happy: #36b37e; /* green — thumbs up / success */
-  --tt-oops: #ff5d73; /* red/pink — thumbs down / problems */
-  --tt-sun: #ffd166; /* yellow — highlights, mascot */
+  /* Fills, the same in both themes, always with --tt-on-fill text */
+  --tt-on-fill: #1d2433;
+  --tt-primary: #ff8a66;
+  --tt-primary-edge: #d9562f;
+  --tt-accent: #4cc9b0;
+  --tt-accent-edge: #2a9884;
+  --tt-happy: #4cc38f;
+  --tt-oops: #ff7f91;
+  --tt-oops-edge: #cc3b50;
+  --tt-sun: #ffd166;
+  --tt-disabled: #cdd2dc;
+  --tt-on-disabled: #4a5365;
 
-  --tt-radius: 22px;
-  --tt-radius-lg: 32px;
-  --tt-focus: #2563eb;
+  /* Tints */
+  --tt-tint-good: #e6f7ef;
+  --tt-tint-warn: #fff4d6;
+  --tt-tint-bad: #ffecef;
+  --tt-shadow: 0 6px 20px rgb(29 36 51 / 0.08);
 
-  --tt-font: 'Comic Sans MS', 'Baloo 2', 'Trebuchet MS', system-ui, sans-serif;
+  /* Technical panels stay dark in both themes */
+  --tt-panel: #1d2433;
+  --tt-panel-ink: #e3f5ef;
+  --tt-panel-title: #ffd166;
+
+  --tt-radius: 18px;
+  --tt-radius-lg: 26px;
+  --tt-focus: #1d4ed8;
+  --tt-font: 'Nunito Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tt-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --tt-bg: #141824;
+  --tt-surface: #1f2535;
+  --tt-surface-2: #2b3348;
+  --tt-line: #8a94ab;
+  --tt-line-soft: #36405a;
+
+  --tt-ink: #f2f4fa;
+  --tt-ink-soft: #bcc4d6;
+  --tt-text-primary: #ffb199;
+  --tt-text-good: #7be3b4;
+  --tt-text-bad: #ffa3b0;
+
+  --tt-disabled: #3a435a;
+  --tt-on-disabled: #bcc4d6;
+
+  --tt-tint-good: #1d3b35;
+  --tt-tint-warn: #40381f;
+  --tt-tint-bad: #44262f;
+  --tt-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+
+  --tt-panel: #0c0f18;
+  --tt-focus: #9dbdff;
 }
 
 * {
@@ -32,16 +86,14 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
 }
 
 body {
   background: var(--tt-bg);
   color: var(--tt-ink);
   font-family: var(--tt-font);
-  font-size: 20px;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
+  font-size: 1.125rem; /* rem, so the person's own browser text size is respected */
+  line-height: 1.5;
 }
 
 #app {
@@ -49,127 +101,160 @@ body {
 }
 
 h1 {
-  font-size: 2.4rem;
+  font-size: clamp(1.8rem, 5vw, 2.4rem);
+  line-height: 1.2;
   margin: 0 0 0.3em;
 }
 
 h2 {
-  font-size: 1.8rem;
+  font-size: 1.4rem;
+  line-height: 1.3;
   margin: 0 0 0.4em;
+}
+
+h1:focus {
+  outline: none; /* focus lands here on screen change; it is not a control */
 }
 
 p {
   color: var(--tt-ink-soft);
 }
 
-/* --- Buttons -------------------------------------------------------------- */
+a {
+  color: var(--tt-text-primary);
+}
+
+/* --- Buttons --- */
 
 button {
-  font-family: inherit;
-  font-size: 1.25rem;
-  font-weight: 700;
+  font: inherit;
+  font-weight: 800;
   cursor: pointer;
-  border: none;
+  border: 2px solid transparent;
   border-radius: var(--tt-radius);
-  padding: 18px 32px;
-  min-height: 64px; /* big tap targets */
-  min-width: 64px;
-  color: white;
+  padding: 12px 24px;
+  min-height: 52px;
+  min-width: 48px;
+  color: var(--tt-on-fill);
   background: var(--tt-primary);
-  box-shadow: 0 6px 0 var(--tt-primary-dark);
+  box-shadow: 0 4px 0 var(--tt-primary-edge);
   transition:
     transform 0.06s ease,
     box-shadow 0.06s ease,
     filter 0.15s ease;
 }
 
-button:hover {
-  filter: brightness(1.04);
+button:hover:not(:disabled) {
+  filter: brightness(1.05);
 }
 
-button:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 var(--tt-primary-dark);
-}
-
-button:disabled {
-  background: #cdd2dc;
-  box-shadow: 0 6px 0 #aab0bc;
-  cursor: not-allowed;
-  filter: none;
+button:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: none;
 }
 
 button.secondary {
   background: var(--tt-accent);
-  box-shadow: 0 6px 0 var(--tt-accent-dark);
+  box-shadow: 0 4px 0 var(--tt-accent-edge);
 }
 
 button.ghost {
   background: transparent;
-  color: var(--tt-ink);
+  color: inherit;
   box-shadow: none;
-  border: 3px solid var(--tt-ink-soft);
+  border-color: var(--tt-line);
+}
+
+button.small {
+  min-height: 44px;
+  padding: 6px 14px;
+  font-size: 1rem;
 }
 
 button.big {
-  font-size: 1.8rem;
-  padding: 28px 48px;
-  min-height: 96px;
+  font-size: 1.35rem;
+  padding: 18px 36px;
+  min-height: 68px;
   border-radius: var(--tt-radius-lg);
 }
 
-/* The giant round mic button. */
+button:disabled {
+  background: var(--tt-disabled);
+  color: var(--tt-on-disabled);
+  border-color: transparent;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
 button.mic {
-  width: 180px;
-  height: 180px;
+  width: 132px;
+  height: 132px;
   border-radius: 50%;
-  font-size: 3.5rem;
+  font-size: 3rem;
   padding: 0;
 }
 
 button.mic.recording {
   background: var(--tt-oops);
-  box-shadow: 0 6px 0 #cc3b50;
-  animation: pulse 1s ease-in-out infinite;
+  box-shadow: 0 4px 0 var(--tt-oops-edge);
+  animation: pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.05);
   }
 }
 
-/* --- Accessibility: clear focus outlines --------------------------------- */
+/* --- Accessibility --- */
 
 :focus-visible {
-  outline: 4px solid var(--tt-focus);
+  outline: 3px solid var(--tt-focus);
   outline-offset: 3px;
 }
 
-/* --- Layout helpers ------------------------------------------------------ */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* --- Layout --- */
 
 .screen {
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
-  padding: 24px 28px 64px;
+  padding: 24px 20px 56px;
   text-align: center;
 }
 
 .card {
   background: var(--tt-surface);
   border-radius: var(--tt-radius);
-  padding: 24px;
-  box-shadow: 0 8px 24px rgba(29, 36, 51, 0.08);
+  padding: 20px;
+  box-shadow: var(--tt-shadow);
   margin: 16px 0;
 }
 
 .row {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
@@ -178,86 +263,101 @@ button.mic.recording {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   align-items: center;
 }
 
-input[type='text'],
+/* --- Fields --- */
+
+input:not([type='checkbox'], [type='file']),
 select {
-  font-family: inherit;
-  font-size: 1.3rem;
-  padding: 16px 20px;
-  border-radius: var(--tt-radius);
-  border: 3px solid #d8dce4;
-  background: white;
+  font: inherit;
+  padding: 12px 16px;
+  min-height: 48px;
+  border-radius: 14px;
+  border: 2px solid var(--tt-line);
+  background: var(--tt-surface);
   color: var(--tt-ink);
   width: 100%;
   max-width: 480px;
 }
 
-/* --- Progress meters ----------------------------------------------------- */
-
-.meter {
-  width: 100%;
-  max-width: 560px;
-  height: 28px;
-  background: #ececf0;
-  border-radius: 999px;
-  overflow: hidden;
-  margin: 12px auto;
+input::placeholder {
+  color: var(--tt-ink-soft);
+  opacity: 1;
 }
 
-.meter > .fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, var(--tt-accent), var(--tt-happy));
-  border-radius: 999px;
-  transition: width 0.4s ease;
+input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--tt-accent-edge);
 }
 
-.meter.smart > .fill {
-  background: linear-gradient(90deg, var(--tt-sun), var(--tt-primary));
+/* --- Messages --- */
+
+.hint {
+  color: var(--tt-ink-soft);
+  font-size: 1rem;
 }
 
-/* --- Thumbs / status chips ----------------------------------------------- */
-
-.thumb {
-  font-size: 2.5rem;
+.error {
+  color: var(--tt-text-bad);
+  font-weight: 700;
 }
 
-.thumb.up {
-  color: var(--tt-happy);
+.notice {
+  background: var(--tt-tint-warn);
+  color: var(--tt-ink);
+  border-radius: var(--tt-radius);
+  padding: 14px 18px;
+  margin: 16px 0;
 }
 
-.thumb.down {
-  color: var(--tt-oops);
+.notice p {
+  color: inherit;
+  margin: 0 0 8px;
 }
 
 .chip {
   display: inline-block;
-  padding: 6px 16px;
+  padding: 2px 12px;
   border-radius: 999px;
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 700;
-  background: var(--tt-sun);
+  background: var(--tt-tint-good);
+  color: var(--tt-text-good);
+}
+
+.chip.todo {
+  background: var(--tt-tint-warn);
   color: var(--tt-ink);
 }
 
-/* --- Advanced mode panels (technical detail, hidden by default) ---------- */
+/* --- Tables --- */
+
+table {
+  border-collapse: collapse;
+}
+
+/* --- Advanced panels --- */
 
 .advanced {
   text-align: left;
-  font-family: 'SFMono-Regular', Consolas, monospace;
-  font-size: 0.95rem;
-  background: #1d2433;
-  color: #d7f7ee;
+  font-family: var(--tt-mono);
+  font-size: 0.9rem;
+  background: var(--tt-panel);
+  color: var(--tt-panel-ink);
   border-radius: 14px;
   padding: 16px 20px;
   margin: 16px 0;
-  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.advanced p {
+  color: inherit;
 }
 
 .advanced h3 {
-  margin-top: 0;
-  color: var(--tt-sun);
+  margin: 0 0 8px;
+  color: var(--tt-panel-title);
 }

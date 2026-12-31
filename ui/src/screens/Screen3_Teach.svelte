@@ -1,413 +1,404 @@
 <script>
-  // Screen 3 — Teach it!
-  // One big button starts teaching. We then ask the backend "how's it going?"
-  // every ~1.5s and show a progress bar and a "How smart is it?" meter.
-  // jargon-free: no "training", "epochs as numbers only", no "WER".
+  // Screen 3: teach the computer from the recordings, and watch how it goes.
+  // The run belongs to the server: leaving this screen doesn't stop it, and coming back
+  // picks it up again.
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { startTraining, trainProgress, getPlan, metrics, evalReport } from '../lib/api.js';
-  import { sufficiency, currentRun, advancedMode } from '../lib/store.js';
+  import {
+    OfflineError,
+    evalReport,
+    getPlan,
+    listRuns,
+    metrics,
+    resumeTraining,
+    startTraining,
+    stopTraining,
+    sufficiency as fetchSufficiency,
+    trainProgress,
+  } from '../lib/api.js';
+  import { advancedMode, currentRun, sufficiency } from '../lib/store.js';
   import { TRAIN_POLL_MS } from '../lib/constants.js';
+  import { sparkPoints } from '../lib/spark.js';
   import { t } from '../lib/i18n.js';
   import { focusOnMount } from '../lib/a11y.js';
   import Mascot from '../components/Mascot.svelte';
+  import Meter from '../components/Meter.svelte';
 
   const dispatch = createEventDispatcher();
 
-  let runId = null;
-  let progress = null; // TrainProgress
-  let polling = false;
-  let paused = false;
+  let run = null; // latest status of the run on screen
+  let starting = false;
+  let stopping = false;
   let errorMsg = '';
-  let pollTimer = null;
+  let timer;
+  let gone = false;
 
-  // The director's plan + detected hardware, for Advanced mode. We fetch this
-  // up front so the user can see *why* before pressing Teach. Easy mode hides
-  // it — the easy view is just the smartness meter and progress.
+  // Advanced mode
   let plan = null;
   let hardware = null;
-
-  // Advanced-mode training metrics (#53): the real trainer writes a loss/WER curve
-  // to metrics.jsonl; we read it once teaching finishes. Simulated runs have none,
-  // and curveData.has_curve tells us to say so honestly instead of drawing nothing.
   let curveData = null;
+  let report = null;
+  let reportBusy = false;
 
-  async function loadMetrics() {
+  onMount(async () => {
+    fetchSufficiency().then(
+      (r) => sufficiency.set(r),
+      () => {}
+    );
+    getPlan().then(
+      (r) => ({ plan, hardware } = r),
+      () => {}
+    );
     try {
-      curveData = await metrics(runId);
+      // Runs are listed oldest first; the last one is the one that matters here.
+      const latest = $currentRun?.run_id ?? (await listRuns()).runs.at(-1)?.id;
+      if (latest != null && !run && !starting) await watch(latest);
     } catch {
-      curveData = null; // panel just omits the curve if the read fails
+      /* nothing to pick up; a fresh start still works */
+    }
+  });
+
+  onDestroy(() => {
+    gone = true;
+    clearTimeout(timer);
+  });
+
+  /** Read the run once, then keep reading while it is active. */
+  async function watch(runId) {
+    clearTimeout(timer);
+    try {
+      const status = await trainProgress(runId);
+      if (gone) return;
+      run = status;
+      errorMsg = '';
+      currentRun.set(status);
+    } catch (e) {
+      if (gone) return;
+      if (!(e instanceof OfflineError)) {
+        errorMsg = e.message;
+        return;
+      }
+      // A brief outage: the app shows its banner, and we simply look again.
+      timer = setTimeout(watch, TRAIN_POLL_MS, runId);
+      return;
+    }
+    if (run.active) {
+      timer = setTimeout(watch, TRAIN_POLL_MS, runId);
+    } else {
+      stopping = false;
+      if (run.done)
+        metrics(runId).then(
+          (r) => (curveData = r),
+          () => {}
+        );
     }
   }
 
-  // Build an SVG polyline (viewBox 0..100 × 0..30) for one metric, normalised to
-  // its own min/max so both loss and WER are visible on the same little chart.
-  function sparkPoints(curve, key) {
-    const ys = curve.map((p) => p[key]).filter((v) => typeof v === 'number');
-    if (ys.length < 2) return '';
-    const lo = Math.min(...ys);
-    const hi = Math.max(...ys);
-    const span = hi - lo || 1;
-    return curve
-      .map((p, i) => {
-        const x = (i / (curve.length - 1)) * 100;
-        const y = 30 - ((p[key] - lo) / span) * 28 - 1; // invert: lower = bottom
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
+  async function begin(startIt) {
+    errorMsg = '';
+    starting = true;
+    curveData = report = null;
+    try {
+      const r = await startIt();
+      plan = r.plan;
+      await watch(r.run_id);
+    } catch (e) {
+      errorMsg = e.message;
+    } finally {
+      starting = false;
+    }
   }
 
-  $: curve = curveData?.curve || [];
-  $: lossPts = curve.length ? sparkPoints(curve, 'loss') : '';
-  $: werPts = curve.length ? sparkPoints(curve, 'wer') : '';
+  async function stop() {
+    stopping = true;
+    try {
+      await stopTraining(run.run_id);
+    } catch (e) {
+      stopping = false;
+      errorMsg = e.message;
+    }
+  }
 
-  // "Where it still struggles" report (#52) — an active-learning signal, loaded on
-  // demand from Advanced mode. Held-out accuracy is best_val_wer (the curve/meter).
-  let report = null;
-  let reportBusy = false;
   async function loadReport() {
-    if (!runId) return;
     reportBusy = true;
     try {
-      report = await evalReport(runId);
+      report = await evalReport(run.run_id);
     } catch (e) {
-      report = { available: false, message: e.message || "Couldn't build the report." };
+      report = { available: false, message: e.message };
     } finally {
       reportBusy = false;
     }
   }
 
-  onMount(async () => {
-    try {
-      const res = await getPlan();
-      plan = res.plan;
-      hardware = res.hardware;
-    } catch {
-      // The plan panel just stays hidden if the backend isn't up yet.
-    }
-  });
-
   $: s = $sufficiency;
-  $: readyToTeach = s && s.status === 'ready';
-
-  $: fractionPct = progress ? Math.round((progress.fraction || 0) * 100) : 0;
-  $: smartPct = progress ? Math.round((progress.smartness || 0) * 100) : 0;
-  $: done = progress?.done === true;
-  $: failed = progress?.failed === true;
-
-  function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    polling = false;
-  }
-
-  onDestroy(stopPolling);
-
-  async function tick() {
-    if (!runId) return;
-    try {
-      progress = await trainProgress(runId);
-      currentRun.set({ run_id: runId, ...progress });
-      if (progress.done || progress.failed) {
-        stopPolling();
-        if (progress.failed) {
-          errorMsg = $t('teach.stopped_early');
-        } else {
-          loadMetrics(); // Advanced-mode loss/WER curve (#53)
-        }
-      }
-    } catch (e) {
-      errorMsg = e.message || 'I lost track of the teaching.';
-      stopPolling();
-    }
-  }
-
-  function startPolling() {
-    stopPolling();
-    polling = true;
-    paused = false;
-    tick(); // immediate first read
-    pollTimer = setInterval(tick, TRAIN_POLL_MS);
-  }
-
-  async function teach() {
-    errorMsg = '';
-    progress = null;
-    try {
-      const res = await startTraining();
-      runId = res.run_id;
-      if (res.plan) plan = res.plan; // the actual plan being used
-      currentRun.set({ run_id: runId });
-      startPolling();
-    } catch (e) {
-      errorMsg = e.message || "I couldn't start teaching.";
-    }
-  }
-
-  // Phase 0: Pause just stops watching; the run keeps going on the server.
-  function pause() {
-    stopPolling();
-    paused = true;
-  }
-
-  function resume() {
-    startPolling();
-  }
-
-  function closeForNow() {
-    // Stop watching and step back; the run continues server-side.
-    stopPolling();
-    dispatch('back');
-  }
-
-  // A few cheerful status lines based on how far along we are.
-  $: friendlyStatus =
-    progress?.message ||
-    (done
-      ? $t('teach.done')
-      : failed
-        ? $t('teach.failed')
-        : fractionPct > 66
-          ? $t('teach.almost')
-          : fractionPct > 33
-            ? $t('teach.getting_smarter')
-            : polling
-              ? $t('teach.warming')
-              : '');
+  $: ready = s?.status === 'ready';
+  $: active = run?.active === true;
+  $: done = run?.done === true;
+  $: pct = Math.round((run?.fraction ?? 0) * 100);
+  $: measured = run?.smartness != null && !run.simulated;
+  $: smart = Math.round((run?.smartness ?? 0) * 100);
+  $: status = !run
+    ? ''
+    : active
+      ? stopping
+        ? $t('teach.stopping')
+        : run.message || $t('teach.warming')
+      : $t(`teach.${run.status}`);
+  $: lossPts = sparkPoints(curveData?.curve ?? [], 'loss');
+  $: werPts = sparkPoints(curveData?.curve ?? [], 'wer');
 </script>
 
 <section class="screen">
-  <Mascot mood={done ? 'cheer' : failed ? 'oops' : polling ? 'think' : 'happy'} size={100} />
+  <Mascot mood={active ? 'think' : done ? 'cheer' : run?.status === 'failed' ? 'oops' : 'happy'} />
   <h1 tabindex="-1" use:focusOnMount>{$t('teach.title')}</h1>
+  {#if !run}<p>{$t('teach.intro')}</p>{/if}
 
-  {#if !polling && !done}
-    <p>{$t('teach.intro')}</p>
-    <button class="big" disabled={!readyToTeach} on:click={teach}>
-      {readyToTeach ? $t('teach.teach_btn') : $t('teach.record_more')}
-    </button>
-    {#if paused}
-      <button class="secondary" on:click={resume}>{$t('teach.keep_watching')}</button>
-    {/if}
-  {/if}
-
-  {#if progress || polling}
+  {#if run}
     <div class="card">
-      <h2>{$t('teach.how_far')}</h2>
-      <div class="meter"><div class="fill" style="width:{fractionPct}%"></div></div>
-      <p>{fractionPct}%</p>
+      <p class="status" role="status">{status}</p>
+      {#if active || run.resumable}
+        <h2>{$t('teach.how_far')}</h2>
+        <Meter label={$t('teach.how_far')} value={pct} />
+        <p>{pct}%</p>
+      {/if}
 
-      <h2>{$t('teach.how_smart')}</h2>
-      <div class="meter smart"><div class="fill" style="width:{smartPct}%"></div></div>
-      <p>{smartPct}{$t('teach.smart_suffix')}</p>
+      {#if run.simulated && !active}
+        <p class="notice">{$t('teach.practice_done')}</p>
+      {:else if !run.simulated && (active || measured)}
+        <h2>{$t('teach.how_smart')}</h2>
+        {#if measured}
+          <Meter label={$t('teach.how_smart')} value={smart} smart />
+          <p>{$t('teach.smart', { n: smart })}</p>
+        {:else}
+          <p class="hint">{$t('teach.not_yet')}</p>
+        {/if}
+      {/if}
 
-      <p class="status" aria-live="polite">{friendlyStatus}</p>
+      {#if active}
+        <button class="ghost" disabled={stopping} on:click={stop}>{$t('teach.stop')}</button>
+        <p class="hint">{$t('teach.leave')}</p>
+      {/if}
     </div>
-
-    {#if polling && !done}
-      <div class="row">
-        <button class="ghost" on:click={pause}>{$t('teach.pause')}</button>
-        <button class="ghost" on:click={closeForNow}>{$t('teach.close_later')}</button>
-      </div>
-    {/if}
   {/if}
 
-  {#if errorMsg}
-    <p class="error">{errorMsg}</p>
-    <button class="secondary" on:click={teach}>{$t('teach.try_again')}</button>
-  {/if}
+  {#if errorMsg}<p class="error" role="alert">{errorMsg}</p>{/if}
 
   {#if done}
     <button class="big" on:click={() => dispatch('next')}>{$t('teach.next')}</button>
   {/if}
 
+  {#if !active}
+    {#if run?.resumable}
+      <p>{$t('teach.resume_hint')}</p>
+      <button
+        class="big"
+        disabled={starting}
+        on:click={() => begin(() => resumeTraining(run.run_id))}
+      >
+        {$t('teach.resume')}
+      </button>
+    {/if}
+
+    {#if ready}
+      {#if s.needs_words > 0}
+        <div class="notice">
+          <p>{$t('teach.needs_words', { n: s.needs_words })}</p>
+          <button class="ghost small" on:click={() => dispatch('check')}>
+            {$t('teach.add_words')}
+          </button>
+        </div>
+      {/if}
+      <div class="again">
+        <button
+          class:big={!run}
+          class:ghost={run}
+          disabled={starting}
+          on:click={() => begin(startTraining)}
+        >
+          {run ? $t('teach.teach_again') : $t('teach.teach_btn')}
+        </button>
+      </div>
+    {:else if s}
+      <div class="notice">
+        <p><strong>{$t('teach.more_needed')}</strong></p>
+        {#each s.messages as m (m)}<p>{m}</p>{/each}
+        <button class="ghost small" on:click={() => dispatch('record')}>
+          {$t('teach.record_more')}
+        </button>
+      </div>
+      {#if s.practice_clips > 0}
+        <button
+          class="secondary"
+          disabled={starting}
+          on:click={() => begin(() => startTraining({ practice: true }))}
+        >
+          {$t('teach.practice')}
+        </button>
+        <p class="hint">{$t('teach.practice_hint')}</p>
+      {/if}
+    {/if}
+  {/if}
+
   {#if $advancedMode}
     <div class="advanced">
-      <h3>Advanced</h3>
+      <h3>{$t('app.advanced')}</h3>
       {#if plan}
-        <p>
-          <strong>Engine:</strong>
-          {plan.engine} &nbsp;·&nbsp;
-          <strong>Model:</strong>
-          {plan.base_checkpoint}
-        </p>
-        <p>
-          <strong>Precision:</strong>
-          {plan.precision} &nbsp;·&nbsp;
-          <strong>Epochs:</strong>
-          {plan.epochs}
-        </p>
-        {#if hardware}
-          <p>
-            <strong>Hardware:</strong>
-            {hardware.compute}{hardware.gpu_name ? ` (${hardware.gpu_name})` : ''}
-            {#if hardware.vram_gib}· {hardware.vram_gib} GiB VRAM{/if}
-            {#if hardware.ram_gib}· {hardware.ram_gib} GiB RAM{/if}
-          </p>
-        {/if}
-        {#if plan.rationale && plan.rationale.length}
-          <p><strong>Why this plan:</strong></p>
-          <ul class="rationale">
-            {#each plan.rationale as reason}
-              <li>{reason}</li>
-            {/each}
+        <dl>
+          <dt>{$t('adv.engine')}</dt>
+          <dd>{plan.engine}</dd>
+          <dt>{$t('adv.model')}</dt>
+          <dd>{plan.base_checkpoint}</dd>
+          <dt>{$t('adv.precision')}</dt>
+          <dd>{plan.precision}</dd>
+          <dt>{$t('adv.epochs')}</dt>
+          <dd>{plan.epochs}</dd>
+          {#if hardware}
+            <dt>{$t('adv.hardware')}</dt>
+            <dd>
+              {[
+                hardware.compute,
+                hardware.gpu_name,
+                hardware.vram_gib && `${hardware.vram_gib} GiB VRAM`,
+                hardware.ram_gib && `${hardware.ram_gib} GiB RAM`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </dd>
+          {/if}
+        </dl>
+        {#if plan.rationale.length}
+          <p>{$t('adv.why')}</p>
+          <ul>
+            {#each plan.rationale as reason, i (i)}<li>{reason}</li>{/each}
           </ul>
         {/if}
       {:else}
-        <p>Working out the plan…</p>
+        <p>{$t('adv.planning')}</p>
       {/if}
 
       {#if done}
-        <div class="metrics">
-          <p><strong>Training curve</strong></p>
-          {#if curveData && curveData.has_curve}
-            <svg
-              class="spark"
-              viewBox="0 0 100 30"
-              preserveAspectRatio="none"
-              role="img"
-              aria-label="Loss and word-error-rate over training"
-            >
-              {#if lossPts}<polyline class="loss" points={lossPts} />{/if}
-              {#if werPts}<polyline class="wer" points={werPts} />{/if}
-            </svg>
-            <p class="legend">
-              <span class="k loss">loss</span>
-              <span class="k wer">WER</span>
-              {#if curveData.best_val_wer != null}
-                · best WER {(curveData.best_val_wer * 100).toFixed(1)}%
-              {/if}
-            </p>
-          {:else}
-            <p class="muted">
-              Detailed metrics are recorded during a real training run (this run had none to show).
-            </p>
-          {/if}
-        </div>
+        <h3>{$t('adv.curve')}</h3>
+        {#if lossPts || werPts}
+          <svg
+            viewBox="0 0 100 30"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={$t('adv.curve_label')}
+          >
+            {#if lossPts}<polyline class="loss" points={lossPts} />{/if}
+            {#if werPts}<polyline class="wer" points={werPts} />{/if}
+          </svg>
+          <p>
+            <span class="loss">— loss</span> <span class="wer">- - WER</span>
+            {#if curveData.best_val_wer != null}
+              · {$t('adv.best_wer', { n: (curveData.best_val_wer * 100).toFixed(1) })}
+            {/if}
+          </p>
+        {:else}
+          <p>{$t('adv.no_curve')}</p>
+        {/if}
 
-        <div class="report">
-          <button class="ghost" on:click={loadReport} disabled={reportBusy}>
-            {reportBusy ? 'Checking…' : 'Where does it still struggle?'}
+        {#if !run.simulated}
+          <button class="ghost small" on:click={loadReport} disabled={reportBusy}>
+            {reportBusy ? $t('adv.checking') : $t('adv.struggles')}
           </button>
-          {#if report}
-            {#if report.available === false}
-              <p class="muted">{report.message || 'Report needs the ML pack installed.'}</p>
-            {:else}
-              {#if report.best_val_wer != null && !report.simulated}
-                <p>
-                  Held-out accuracy:
-                  <strong>{((1 - report.best_val_wer) * 100).toFixed(1)}%</strong>
-                  ({(report.best_val_wer * 100).toFixed(1)}% WER on unseen clips)
-                </p>
-              {:else if report.simulated}
-                <p class="muted">
-                  This run was a practice simulation — no real held-out accuracy to show.
-                </p>
-              {/if}
-              {#if report.issues && report.issues.length}
-                <p class="muted">Skipped {report.issues.length} unreadable clip(s).</p>
-              {/if}
-              {#if report.hardest && report.hardest.length}
-                <p><strong>Hardest clips to fix or relabel next:</strong></p>
-                <ul class="rationale">
-                  {#each report.hardest as h}
-                    <li>
-                      “{h.reference}” → heard “{h.hypothesis}” ({Math.round(h.wer * 100)}% off)
-                    </li>
-                  {/each}
-                </ul>
-              {/if}
-              {#if report.report?.top_substitutions?.length}
-                <p>
-                  <strong>Most common confusions:</strong>
-                  {#each report.report.top_substitutions.slice(0, 5) as s, i}{i > 0
-                      ? ', '
-                      : ' '}{s.ref}→{s.hyp} ({s.count}){/each}
-                </p>
-              {/if}
+        {/if}
+        {#if report}
+          {#if !report.available}
+            <p>{report.message || $t('adv.no_report')}</p>
+          {:else}
+            {#if report.simulated}
+              <p>{$t('adv.simulated')}</p>
+            {:else if report.best_val_wer != null}
+              <p>
+                {$t('adv.held_out', {
+                  acc: ((1 - report.best_val_wer) * 100).toFixed(1),
+                  wer: (report.best_val_wer * 100).toFixed(1),
+                })}
+              </p>
+            {/if}
+            {#if report.issues?.length}<p>{$t('adv.skipped', { n: report.issues.length })}</p>{/if}
+            {#if report.hardest?.length}
+              <p>{$t('adv.hardest')}</p>
+              <ul>
+                {#each report.hardest as h, i (i)}
+                  <li>
+                    {$t('adv.hard_row', {
+                      ref: h.reference,
+                      hyp: h.hypothesis,
+                      n: Math.round(h.wer * 100),
+                    })}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if report.report?.top_substitutions?.length}
+              <p>
+                {$t('adv.confusions')}
+                {report.report.top_substitutions
+                  .slice(0, 5)
+                  .map((x) => `${x.ref}→${x.hyp} (${x.count})`)
+                  .join(', ')}
+              </p>
             {/if}
           {/if}
-        </div>
+        {/if}
       {/if}
-
-      <p class="adv-meta">run_id: {runId} · progress: {JSON.stringify(progress)}</p>
+      {#if run}<p>run: {JSON.stringify(run)}</p>{/if}
     </div>
   {/if}
 </section>
 
 <style>
   .status {
-    font-size: 1.3rem;
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: var(--tt-text-primary);
+  }
+
+  .again {
+    margin: 20px 0;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 2px 16px;
+    margin: 0;
+  }
+
+  dt {
     font-weight: 700;
-    color: var(--tt-primary-dark);
   }
 
-  .error {
-    color: var(--tt-oops);
-    font-weight: 700;
+  dd {
+    margin: 0;
   }
 
-  .rationale {
-    text-align: left;
-    margin: 6px 0;
-  }
-
-  .metrics {
-    text-align: left;
-    margin: 10px 0;
-  }
-
-  .spark {
+  svg {
     width: 100%;
     height: 60px;
-    background: rgba(0, 0, 0, 0.04);
-    border-radius: 8px;
   }
 
-  .spark polyline {
+  polyline {
     fill: none;
-    stroke-width: 1.2;
+    stroke-width: 2;
     vector-effect: non-scaling-stroke;
   }
 
-  .spark polyline.loss {
-    stroke: var(--tt-accent, #e0559b);
+  polyline.loss {
+    stroke: var(--tt-accent);
   }
 
-  .spark polyline.wer {
-    stroke: var(--tt-primary-dark, #2b6cb0);
+  polyline.wer {
+    stroke: var(--tt-panel-title);
+    stroke-dasharray: 4 3; /* told apart by more than colour */
   }
 
-  .legend {
-    font-size: 0.9rem;
-    margin: 4px 0 0;
+  span.loss {
+    color: var(--tt-accent);
   }
 
-  .legend .k {
-    font-weight: 700;
-    margin-right: 10px;
-  }
-
-  .legend .k.loss {
-    color: var(--tt-accent, #e0559b);
-  }
-
-  .legend .k.wer {
-    color: var(--tt-primary-dark, #2b6cb0);
-  }
-
-  .muted {
-    color: var(--tt-ink-soft);
-  }
-
-  .report {
-    text-align: left;
-    margin: 10px 0;
-  }
-
-  .adv-meta {
-    font-size: 0.8rem;
-    color: var(--tt-ink-soft);
-    word-break: break-all;
+  span.wer {
+    color: var(--tt-panel-title);
   }
 </style>

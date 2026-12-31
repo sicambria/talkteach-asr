@@ -9,6 +9,7 @@ terms separate from the code license.
 |---|---|---|
 | **Tauri** | Desktop shell (one installer per OS) | MIT OR Apache-2.0 |
 | **Svelte / Vite** | Wizard UI | MIT |
+| **Nunito** (bundled font) | Interface typeface | OFL-1.1 |
 | **FastAPI / Starlette / Uvicorn** | Job server | MIT / BSD-3-Clause |
 | **NumPy** | Audio DSP | BSD-3-Clause |
 | **HF Transformers + PEFT** | Default training engine (Whisper-LoRA) | Apache-2.0 |

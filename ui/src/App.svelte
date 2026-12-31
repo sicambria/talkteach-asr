@@ -1,10 +1,13 @@
 <script>
-  // The app host. Shows either the Arena (the default landing view — compare
-  // speech engines) or the step-by-step wizard (Record → Check → Teach → Try),
-  // plus a stepper, a mascot, and an "Advanced" toggle for technical detail.
-  import { STEPS } from './lib/constants.js';
-  import { advancedMode, project } from './lib/store.js';
-  import { t, locale, availableLocales, localeName } from './lib/i18n.js';
+  // The app host: waits for the local server, then shows the Arena (landing view) or the
+  // wizard (Record → Check → Teach → Try).
+  import { onMount } from 'svelte';
+  import { health } from './lib/api.js';
+  import { HEALTH_POLL_MS, STEPS } from './lib/constants.js';
+  import { advancedMode, online, project } from './lib/store.js';
+  import { startTheme } from './lib/theme.js';
+  import { t, locale } from './lib/i18n.js';
+  import HelpDialog from './components/HelpDialog.svelte';
   import Mascot from './components/Mascot.svelte';
 
   import Screen0_NewProject from './screens/Screen0_NewProject.svelte';
@@ -15,251 +18,237 @@
   import Screen4_Try from './screens/Screen4_Try.svelte';
   import Screen5_Benchmark from './screens/Screen5_Benchmark.svelte';
 
-  // 0 = New project (before the stepper). 1..4 = Record/Check/Teach/Try.
-  let step = 0;
-  // The Arena is the default landing view; the wizard is the other destination.
   let arena = true;
-  // Pre-flight interstitial (#18): shown after New project, before Record, so a
-  // so the user sees mic/disk/dependency status before recording starts.
-  // step stays 0 while it's up, so the stepper stays hidden — it's a pre-wizard gate.
-  let preflight = false;
+  let step = 0; // 0 = New project (before the stepper), 1..4 = Record/Check/Teach/Try
+  let furthest = 0; // steps already reached stay reachable
+  let preflight = false; // the "is everything ready?" gate between New project and Record
+  let help;
+
+  // --- Waiting for the local server ---
+  // On first launch the window opens before the server is up, so every screen waits for
+  // it here instead of each failing on its own. Later outages only show a banner.
+  let everOnline = false;
+  let slow = false;
+  let timer;
+  $: if ($online) everOnline = true;
+  $: if ($online === false) lookForServer();
+
+  function lookForServer() {
+    if (timer) return;
+    timer = setInterval(async () => {
+      await health().catch(() => {});
+      if ($online) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }, HEALTH_POLL_MS);
+  }
+
+  onMount(() => {
+    const stopTheme = startTheme();
+    health().catch(() => {}); // sets `online`
+    const slowTimer = setTimeout(() => (slow = true), 20_000);
+    return () => {
+      stopTheme();
+      clearInterval(timer);
+      clearTimeout(slowTimer);
+    };
+  });
+
+  $: document.documentElement.lang = $locale === 'qa' ? 'en' : $locale;
 
   function goTo(n) {
-    step = Math.max(0, Math.min(4, n));
-  }
-
-  function next() {
-    goTo(step + 1);
-  }
-
-  // New project done → show the pre-flight gate (not straight to Record).
-  function afterNewProject() {
-    preflight = true;
-  }
-
-  // Pre-flight cleared → into the wizard at Record.
-  function afterPreflight() {
     preflight = false;
+    step = n;
+    furthest = Math.max(furthest, n);
+  }
+
+  function continueProject() {
+    furthest = STEPS.length;
     goTo(1);
-  }
-
-  function toggleAdvanced() {
-    advancedMode.update((v) => !v);
-  }
-
-  function openArena() {
-    arena = true;
-  }
-
-  function closeArena() {
-    arena = false;
   }
 </script>
 
 <header class="topbar">
-  <div class="brand">
-    <Mascot mood="wave" size={48} />
-    <span class="title">TalkTeach</span>
-  </div>
+  <span class="brand"><Mascot mood="wave" size={32} /> TalkTeach</span>
 
-  <!-- The friendly stepper. Step 0 (New project) is intentionally hidden. -->
-  {#if step >= 1}
-    <nav class="stepper" aria-label="Where we are">
-      {#each STEPS as label, i}
-        {@const n = i + 1}
-        <button
-          class="step"
-          class:done={step > n}
-          class:active={step === n}
-          disabled={n > step}
-          on:click={() => goTo(n)}
-          aria-current={step === n ? 'step' : undefined}
-        >
-          <span class="dot">{step > n ? '✓' : n}</span>
-          <span class="step-label">{label}</span>
-        </button>
-      {/each}
-    </nav>
-  {/if}
-
-  <nav class="dest" aria-label="Sections">
-    <!-- The Arena (compare engines) and the step-by-step wizard. -->
-    <button class="dest-btn" class:on={arena} on:click={openArena}> {$t('app.arena')} </button>
-    <button class="dest-btn" class:on={!arena} on:click={closeArena}> {$t('app.wizard')} </button>
+  <nav class="dest" aria-label={$t('app.sections')}>
+    <button
+      class="small tab"
+      aria-current={arena ? 'page' : undefined}
+      on:click={() => (arena = true)}
+    >
+      {$t('app.arena')}
+    </button>
+    <button
+      class="small tab"
+      aria-current={arena ? undefined : 'page'}
+      on:click={() => (arena = false)}
+    >
+      {$t('app.wizard')}
+    </button>
   </nav>
 
-  <!-- Language switcher (#36). Only English ships for real; "Pseudo (QA)" is a
-       synthetic locale that proves the plumbing swaps every string via t(). -->
-  <label class="lang-switch">
-    <span class="sr-only">{$t('app.language')}</span>
-    <select bind:value={$locale} aria-label={$t('app.language')}>
-      {#each availableLocales() as code}
-        <option value={code}>{localeName(code)}</option>
-      {/each}
-    </select>
-  </label>
-
-  <!-- "Advanced": a toggle that reveals technical detail panels. -->
   <button
-    class="gear"
-    class:on={$advancedMode}
-    on:click={toggleAdvanced}
-    title={$t('app.advanced_details')}
-    aria-pressed={$advancedMode}
-    aria-label={$t('app.advanced_details')}
+    class="ghost small"
+    on:click={() => help.open()}
+    aria-label={$t('app.help')}
+    title={$t('app.help')}
   >
-    ⚙
+    <span aria-hidden="true">⚙</span>
   </button>
 </header>
 
+{#if !arena && step >= 1}
+  <nav aria-label={$t('app.steps')}>
+    <ol class="stepper">
+      {#each STEPS as key, i (key)}
+        {@const n = i + 1}
+        <li>
+          <button
+            class="small step"
+            class:done={furthest > n && step !== n}
+            disabled={n > furthest}
+            on:click={() => goTo(n)}
+            aria-current={step === n ? 'step' : undefined}
+          >
+            <span class="dot" aria-hidden="true">{furthest > n && step !== n ? '✓' : n}</span>
+            <span class="label">{$t(key)}</span>
+          </button>
+        </li>
+      {/each}
+    </ol>
+  </nav>
+{/if}
+
+<div role="status">
+  {#if everOnline && $online === false}<p class="notice lost">{$t('app.lost')}</p>{/if}
+</div>
+
 <main>
-  {#if arena}
-    <Screen5_Benchmark on:back={closeArena} />
+  {#if !everOnline}
+    <section class="screen" role="status">
+      <Mascot mood="think" />
+      <h1>{$t('app.connecting')}</h1>
+      <p>{slow ? $t('app.still_connecting') : $t('app.connecting_hint')}</p>
+    </section>
+  {:else if arena}
+    <Screen5_Benchmark on:teach={() => (arena = false)} />
   {:else if preflight}
-    <ScreenPreflight on:ready={afterPreflight} on:back={() => (preflight = false)} />
+    <ScreenPreflight on:ready={() => goTo(1)} on:back={() => (preflight = false)} />
   {:else if step === 0}
-    <Screen0_NewProject on:done={afterNewProject} />
+    <Screen0_NewProject on:done={() => (preflight = true)} on:continue={continueProject} />
   {:else if step === 1}
-    <Screen1_Record on:next={next} />
+    <Screen1_Record on:next={() => goTo(2)} />
   {:else if step === 2}
-    <Screen2_Check on:next={next} on:back={() => goTo(1)} />
+    <Screen2_Check on:next={() => goTo(3)} on:back={() => goTo(1)} />
   {:else if step === 3}
-    <Screen3_Teach on:next={next} on:back={() => goTo(2)} />
-  {:else if step === 4}
-    <Screen4_Try on:again={() => goTo(1)} />
+    <Screen3_Teach on:next={() => goTo(4)} on:record={() => goTo(1)} on:check={() => goTo(2)} />
+  {:else}
+    <Screen4_Try on:again={() => goTo(1)} on:teach={() => goTo(3)} />
+  {/if}
+
+  {#if $advancedMode && !arena && $project}
+    <div class="advanced project">
+      <h3>{$t('app.advanced')}</h3>
+      {JSON.stringify($project)}
+    </div>
   {/if}
 </main>
 
-{#if $advancedMode && !arena}
-  <div class="advanced" style="max-width:820px;margin:0 auto 40px;">
-    <h3>{$t('app.advanced')}</h3>
-    Step: {step} ({step >= 1 ? STEPS[step - 1] : 'New project'})
-    {'\n'}Project: {$project ? JSON.stringify($project) : '(none yet)'}
-  </div>
-{/if}
+<HelpDialog bind:this={help} />
 
 <style>
   .topbar {
     display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 14px 22px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 10px 20px;
     background: var(--tt-surface);
-    box-shadow: 0 2px 10px rgba(29, 36, 51, 0.06);
+    box-shadow: var(--tt-shadow);
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    font-size: 1.4rem;
+    font-weight: 900;
+    color: var(--tt-text-primary);
   }
 
-  .title {
-    font-size: 1.6rem;
-    font-weight: 800;
-    color: var(--tt-primary-dark);
+  .dest {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .tab {
+    background: var(--tt-surface-2);
+    color: var(--tt-ink);
+    box-shadow: none;
+  }
+
+  .tab[aria-current] {
+    background: var(--tt-accent);
+    color: var(--tt-on-fill);
   }
 
   .stepper {
     display: flex;
-    gap: 10px;
-    margin: 0 auto;
-    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    list-style: none;
+    padding: 0 12px;
+    margin: 16px 0 0;
   }
 
   .step {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: #f1f2f6;
-    color: var(--tt-ink-soft);
+    background: var(--tt-surface-2);
+    color: var(--tt-ink);
     box-shadow: none;
     border-radius: 999px;
-    padding: 8px 18px;
-    min-height: 48px;
-    font-size: 1.05rem;
-  }
-
-  .step.active {
-    background: var(--tt-sun);
-    color: var(--tt-ink);
   }
 
   .step.done {
     background: var(--tt-happy);
-    color: white;
+    color: var(--tt-on-fill);
   }
 
-  .step:disabled {
-    opacity: 0.55;
-    box-shadow: none;
+  .step[aria-current] {
+    background: var(--tt-sun);
+    color: var(--tt-on-fill);
   }
 
-  .dot {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.12);
-    font-weight: 800;
+  .lost {
+    max-width: 720px;
+    margin: 16px auto 0;
   }
 
-  .dest {
-    display: flex;
-    gap: 8px;
+  .project {
+    max-width: 720px;
+    margin: 0 auto 40px;
   }
 
-  .dest-btn {
-    background: #f1f2f6;
-    color: var(--tt-ink-soft);
-    box-shadow: none;
-    font-size: 1rem;
-    font-weight: 800;
-    border-radius: 999px;
-    padding: 8px 16px;
-    min-height: 48px;
-  }
+  @media (max-width: 560px) {
+    /* Brand and gear share the first row; the two sections get the second. */
+    .dest {
+      order: 1;
+      width: 100%;
+    }
 
-  .dest-btn.on {
-    background: var(--tt-accent);
-    color: white;
-  }
-
-  .lang-switch select {
-    width: auto;
-    max-width: 180px;
-    min-height: 48px;
-    font-size: 1rem;
-    padding: 8px 12px;
-  }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .gear {
-    background: transparent;
-    color: var(--tt-ink-soft);
-    box-shadow: none;
-    font-size: 1.6rem;
-    padding: 8px 12px;
-    min-height: 48px;
-    min-width: 48px;
-    opacity: 0.55;
-  }
-
-  .gear.on {
-    opacity: 1;
-    color: var(--tt-primary-dark);
+    /* Hidden from view only: screen readers still need the name. */
+    .step:not([aria-current]) .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 </style>
