@@ -4,7 +4,7 @@
 > Update this in the same change as the work it describes.
 
 ## Now
-- Last captured session: 2026-12-31 (see `.harness/memory/episodic/2026-12-31.md`)
+- Last captured session: 2027-01-01 (see `.harness/memory/episodic/2027-01-01.md`)
 - **Full product review (2026-12-31):** product flow, UI, CI and coverage were reworked; decisions D-019–D-026,
   incidents INC-003–INC-005, plan `docs/plans/done/full-review-2026-12.md`. Open: real XLS-R accuracy, real
   training in `sweep_runner`, several projects, testing by screen-reader users, translations.
