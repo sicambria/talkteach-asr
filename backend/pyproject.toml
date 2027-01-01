@@ -25,6 +25,7 @@ ml = [
     "peft>=0.10",
     "datasets>=2.18",     # 🤗 Dataset for the real fine-tune loop (roadmap #1)
     "faster-whisper>=1.0",
+    "av<19",              # faster-whisper 1.2.1 cannot open audio with PyAV 19
     "soundfile>=0.12",
     "librosa>=0.10",
     "jiwer>=3.0",         # WER/CER for the real smartness meter (roadmap #2)

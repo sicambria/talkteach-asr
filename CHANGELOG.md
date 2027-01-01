@@ -34,6 +34,7 @@ versions; we'll call them out under **Changed** with a ⚠️.
 - Tied engines no longer disappear from the Arena podium.
 - Hyperparameter sweeps no longer present an untrained model as a result (D-025).
 - `scripts/gen_credits.py` works again.
+- "Try it" works on a new `[ml]` installation: PyAV stays below 19, which faster-whisper cannot use yet.
 
 ### Security
 

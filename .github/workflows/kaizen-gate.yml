@@ -19,6 +19,8 @@ jobs:
           VIRTUAL_ENV=backend/.venv uv pip install -e 'backend[dev]'
       - name: Gate self-tests
         run: node --test .harness/test/*.test.mjs
+      - name: Wire the git hooks (a fresh checkout has none, and doctor expects them)
+        run: git config core.hooksPath .harness/hooks
       - name: Doctor (enforcement integrity)
         run: node .harness/scripts/doctor.mjs
       - name: Core guardrails chain

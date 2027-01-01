@@ -19,5 +19,6 @@ kaizen-gate:
     - backend/.venv/bin/pip install -e 'backend[dev]'
   script:
     - node --test .harness/test/*.test.mjs
+    - git config core.hooksPath .harness/hooks # a fresh checkout has none
     - node .harness/scripts/doctor.mjs
     - node .harness/scripts/verify.mjs --phase full
