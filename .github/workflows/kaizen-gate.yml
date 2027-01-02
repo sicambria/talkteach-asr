@@ -8,11 +8,11 @@ jobs:
   enforce:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc }
       # The verify contract runs `make test` and `make lint`, which need the project's venv.
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Set up the Python environment
         run: |
           uv venv backend/.venv --python 3.11
